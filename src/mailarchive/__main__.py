@@ -1,4 +1,5 @@
 """Entry point: load config, run server."""
+import logging
 import sys
 
 import uvicorn
@@ -15,6 +16,7 @@ def main() -> None:
         print(f"Config error: {e}", file=sys.stderr)
         sys.exit(1)
 
+    logging.basicConfig(level=logging.INFO)
     uvicorn.run(create_app(config), host=config.host, port=config.port)
 
 

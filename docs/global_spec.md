@@ -2,16 +2,7 @@
 
 Browse and search a Gmail Takeout archive (up to 3 GB).
 
-## Status
-
-| Step | State |
-|---|---|
-| 1. Config, user resolution | Done |
-| 2. Zip, mbox and MIME drivers | Done |
-| 3. Index, ingestion, progress | Planned |
-| 4. API, search | Planned |
-| 5. Frontend | Planned |
-| 6. Docker | Planned |
+Progress: [roadmap.md](roadmap.md). Sections marked *planned* are not built.
 
 ## Non-goals
 - Sending, editing or deleting mail.
@@ -37,12 +28,12 @@ Remote-User: ana ─► /source/ana (mail, read-only)
 - Names are lowercased. Allowed: letters, digits, `_ . @ + -`; no leading `.`, `@`, `+` or `-`.
 - A bad or unknown user never falls back to the default.
 
-## Ingestion (planned)
+## Ingestion
 - Reads every `.zip` and `.mbox` under the source folder. No unzipping needed.
 - Copies emails into the index, compressed. Disk: roughly the zip's size, plus the search index.
 - Starts on first visit, or on request.
-- Shows percentage, message count, skipped count and time left.
-- Skips and logs bad emails.
+- Reports progress, email, duplicate and skipped counts, and time left.
+- Skips and logs bad emails. A corrupt file stops ingestion and keeps the old index.
 - A new Takeout replaces the old index. The old one stays usable meanwhile.
 
 ## Search (planned)

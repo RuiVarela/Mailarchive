@@ -1,0 +1,201 @@
+"""Background ingestion: one job at a time, one per user.
+
+    start ─► queued ─► running(reading ─► finalizing) ─► idle
+                          └─ error ─► failed, old index kept
+"""
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event, Lock
+from typing import Optional
+
+from mailarchive.storage import index_reader, source
+from mailarchive.storage.index_writer import AddResult, BadMailError, IndexWriter
+from mailarchive.types import (
+    IngestPhase,
+    IngestProgressDict,
+    IngestStatus,
+    UserContext,
+    UserStateDict,
+)
+
+_logger = logging.getLogger(__name__)
+
+_ACTIVE = (IngestStatus.QUEUED, IngestStatus.RUNNING)
+
+# Before this, the rate is too noisy for an estimate.
+_ETA_MIN_SECONDS = 2.0
+
+_NO_FILES = "No .zip or .mbox files found"
+_NO_MAIL = "No emails found"
+_UNEXPECTED = "Ingestion failed, see server log"
+
+
+class _Cancelled(Exception):
+    """Server is stopping."""
+
+
+class _Job:
+    """Progress of one ingestion. Written by the worker, read by requests."""
+
+    def __init__(self, status: IngestStatus) -> None:
+        self.status = status
+        self.phase: Optional[IngestPhase] = None
+        self.done_bytes = 0
+        self.total_bytes = 0
+        self.messages = 0
+        self.duplicates = 0
+        self.skipped = 0
+        self.started = 0.0
+        self.error: Optional[str] = None
+
+    def to_dict(self) -> IngestProgressDict:
+        return {
+            "status": self.status,
+            "phase": self.phase,
+            "done_bytes": self.done_bytes,
+            "total_bytes": self.total_bytes,
+            "messages": self.messages,
+            "duplicates": self.duplicates,
+            "skipped": self.skipped,
+            "eta_seconds": self._eta(),
+            "error": self.error,
+        }
+
+    def _eta(self) -> Optional[int]:
+        """Time left for reading, at the average rate so far."""
+        if self.phase != IngestPhase.READING or not self.done_bytes:
+            return None
+
+        elapsed = time.monotonic() - self.started
+        if elapsed < _ETA_MIN_SECONDS:
+            return None
+
+        return round(elapsed * (self.total_bytes - self.done_bytes) / self.done_bytes)
+
+
+class IngestionManager:
+    """Starts jobs and reports on them."""
+
+    def __init__(self) -> None:
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
+        self._jobs: dict[Path, _Job] = {}  # By data folder.
+        self._lock = Lock()
+        self._stopping = Event()
+
+    def user_state(self, user: UserContext) -> UserStateDict:
+        """Index state. Starts the first ingestion when there is no index."""
+        indexed = index_reader.load_stamps(user.data_dir)
+        if indexed is None:
+            self._start_first(user)
+
+        # Source removed: nothing to ingest, so not a change.
+        current = source.list_stamps(user.source_dir)
+        changed = indexed is not None and bool(current) and set(current) != set(indexed)
+
+        return {"user": user.user, "has_index": indexed is not None, "source_changed": changed}
+
+    def start(self, user: UserContext) -> None:
+        """Queue a job; no-op if one is active."""
+        with self._lock:
+            job = self._jobs.get(user.data_dir)
+            if job and job.status in _ACTIVE:
+                return
+
+            job = _Job(IngestStatus.QUEUED)
+            self._jobs[user.data_dir] = job
+            self._executor.submit(self._run, user, job)
+
+    def status(self, user: UserContext) -> IngestProgressDict:
+        """Progress of the user's latest job."""
+        with self._lock:
+            job = self._jobs.get(user.data_dir) or _Job(IngestStatus.IDLE)
+        return job.to_dict()
+
+    def stop(self) -> None:
+        """Abort jobs, or the server could not exit before they end."""
+        self._stopping.set()
+        self._executor.shutdown(cancel_futures=True)
+
+    def _start_first(self, user: UserContext) -> None:
+        with self._lock:
+            attempted = user.data_dir in self._jobs
+
+        # Do not retry a failure on every page load: the user decides.
+        if not attempted:
+            self.start(user)
+
+    def _run(self, user: UserContext, job: _Job) -> None:
+        job.started = time.monotonic()
+        job.status = IngestStatus.RUNNING
+
+        try:
+            self._ingest(user, job)
+            job.status = IngestStatus.IDLE
+            _logger.info(
+                "Ingested %s: %d messages, %d duplicates, %d skipped, %.0f s",
+                user.user, job.messages, job.duplicates, job.skipped,
+                time.monotonic() - job.started,
+            )
+        except _Cancelled:
+            self._fail(job, "Cancelled")
+        except source.SourceError as e:
+            _logger.error("Ingestion failed for %s: %s", user.user, e)
+            self._fail(job, str(e))
+        except Exception:
+            _logger.exception("Ingestion failed for %s", user.user)
+            self._fail(job, _UNEXPECTED)
+        finally:
+            job.phase = None
+
+    def _fail(self, job: _Job, error: str) -> None:
+        # Error first: a reader seeing "failed" must find the reason.
+        job.error = error
+        job.status = IngestStatus.FAILED
+
+    def _ingest(self, user: UserContext, job: _Job) -> None:
+        # Stamped before reading: a file changed meanwhile shows as changed.
+        stamps = source.list_stamps(user.source_dir)
+        if not stamps:
+            raise source.SourceError(_NO_FILES)
+
+        mailboxes = source.list_mailboxes(user.source_dir, stamps)
+        job.total_bytes = sum(mailbox.size for mailbox in mailboxes)
+        job.phase = IngestPhase.READING
+
+        with IndexWriter(user.data_dir) as writer:
+            finished_bytes = 0
+
+            for mailbox in mailboxes:
+                for message in source.read_messages(mailbox):
+                    self._check_stopping()
+                    self._add(writer, message.data, job)
+                    job.done_bytes = finished_bytes + message.end
+
+                finished_bytes += mailbox.size
+                job.done_bytes = finished_bytes
+
+            # Never replace a good index with an empty one.
+            if not job.messages:
+                raise source.SourceError(_NO_MAIL)
+
+            job.phase = IngestPhase.FINALIZING
+            writer.finish(stamps)
+
+    def _add(self, writer: IndexWriter, data: bytes, job: _Job) -> None:
+        try:
+            result = writer.add(data)
+        except BadMailError:
+            _logger.exception("Skipping an email near byte %d", job.done_bytes)
+            job.skipped += 1
+            return
+
+        if result == AddResult.DUPLICATE:
+            job.duplicates += 1
+        else:
+            job.messages += 1
+
+    def _check_stopping(self) -> None:
+        if self._stopping.is_set():
+            raise _Cancelled

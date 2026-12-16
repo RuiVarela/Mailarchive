@@ -2,7 +2,7 @@
 
 Browse and search a Gmail Takeout archive. Self-hosted, read-only.
 
-**Status**: step 2 of 6. Zip, mbox and email parsing work; the app does not use them yet.
+**Status**: step 3 of 6. Ingestion works; there is no search API or UI yet.
 
 ## Setup
 Requires Python 3.12+.
@@ -19,7 +19,9 @@ cp config.example.json config.json
 ## Run
 ```bash
 python -m mailarchive
-curl http://localhost:8000/api/me
+curl http://localhost:8000/api/me              # First call starts ingestion
+curl http://localhost:8000/api/ingest/status   # Progress
+curl -X POST http://localhost:8000/api/ingest  # Re-ingest
 ```
 
 ## Test
@@ -63,6 +65,7 @@ Behind an auth proxy:
 - Leave `default_*` unset, or requests without the header see the default archive.
 
 ## Documentation
+- [Roadmap](docs/roadmap.md): start here to continue the work
 - [Specification](docs/global_spec.md)
 - [Backend](docs/backend.md)
 - [Frontend](docs/frontend.md)

@@ -35,3 +35,16 @@ def default_settings(tmp_path: Path, source_root: Path) -> dict[str, Any]:
         "default_source_dir": str(source_root / DEFAULT_USER),
         "default_data_dir": str(tmp_path / "data" / DEFAULT_USER),
     }
+
+
+def make_mail(number: int, body: str = "hello", **headers: str) -> bytes:
+    """One raw email; keyword "Message_ID" sets "Message-ID"."""
+    fields = {"Message_ID": f"<{number}@x>", "Subject": f"Mail {number}", "From": "ana@x.com"}
+    lines = [f"{name.replace('_', '-')}: {value}" for name, value in (fields | headers).items()]
+    return ("\n".join(lines) + f"\n\n{body}\n").encode()
+
+
+def make_mbox(*mails: bytes) -> bytes:
+    """Join emails the way Takeout does."""
+    separator = b"From 1@xxx Mon Jan 01 10:00:00 +0000 2024\n"
+    return b"".join(separator + mail + b"\n" for mail in mails)

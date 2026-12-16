@@ -1,0 +1,278 @@
+"""Ingestion: from source files to a finished index."""
+import os
+import sqlite3
+import time
+import zipfile
+import zlib
+from collections.abc import Generator
+from contextlib import closing
+from pathlib import Path
+from threading import Event
+from typing import Any
+
+import pytest
+
+from mailarchive.drivers import mime
+from mailarchive.services import ingestion
+from mailarchive.services.ingestion import IngestionManager
+from mailarchive.storage import index_writer, schema, source
+from mailarchive.types import IngestProgressDict, IngestStatus, UserContext
+from tests.conftest import make_mail, make_mbox
+
+_ACTIVE = (IngestStatus.QUEUED, IngestStatus.RUNNING)
+_TIMEOUT = 10.0
+
+
+@pytest.fixture
+def user(tmp_path: Path) -> UserContext:
+    """User with an empty source folder."""
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    return UserContext("ana", source_dir, tmp_path / "data" / "ana")
+
+
+@pytest.fixture
+def manager() -> Generator[IngestionManager, None, None]:
+    """Manager, stopped after the test."""
+    result = IngestionManager()
+    yield result
+    result.stop()
+
+
+def _wait(manager: IngestionManager, user: UserContext) -> IngestProgressDict:
+    deadline = time.monotonic() + _TIMEOUT
+    while time.monotonic() < deadline:
+        status = manager.status(user)
+        if status["status"] not in _ACTIVE:
+            return status
+        time.sleep(0.01)
+    raise AssertionError("Ingestion did not end")
+
+
+def _ingest(manager: IngestionManager, user: UserContext) -> IngestProgressDict:
+    manager.start(user)
+    return _wait(manager, user)
+
+
+def _query(user: UserContext, sql: str) -> list[Any]:
+    with closing(sqlite3.connect(schema.index_path(user.data_dir))) as db:
+        return db.execute(sql).fetchall()
+
+
+def _write(user: UserContext, name: str, *mails: bytes) -> Path:
+    path = user.source_dir / name
+    path.write_bytes(make_mbox(*mails))
+    return path
+
+
+def test_tables(manager: IngestionManager, user: UserContext) -> None:
+    mail = make_mail(
+        1, "férias em março", X_GM_THRID="7", X_Gmail_Labels="Inbox,Work",
+        To="bob@x.com", Date="Mon, 01 Jan 2024 10:00:00 +0000",
+    )
+    reply = make_mail(
+        2, X_GM_THRID="7", X_Gmail_Labels="Inbox", Subject="Re: Mail 1",
+        Date="Tue, 02 Jan 2024 10:00:00 +0000",
+    )
+    path = _write(user, "a.mbox", reply, mail)
+
+    status = _ingest(manager, user)
+
+    assert (status["status"], status["messages"], status["error"]) == ("idle", 2, None)
+    assert status["done_bytes"] == status["total_bytes"] == path.stat().st_size
+    assert _query(user, "SELECT subject, count, last_date FROM threads") == [
+        ("Mail 1", 2, 1704189600)
+    ]
+    assert _query(
+        user,
+        "SELECT name, count(*) FROM labels JOIN message_labels ON label_id = id"
+        " GROUP BY name ORDER BY name",
+    ) == [("Inbox", 2), ("Work", 1)]
+    [(data,)] = _query(user, "SELECT data FROM raw JOIN messages m ON m.id = message_id"
+                             " WHERE subject = 'Mail 1'")
+    assert zlib.decompress(data) == mail
+
+
+def test_search_finds_body(manager: IngestionManager, user: UserContext) -> None:
+    html = make_mail(2, "<p>Factura <b>anual</b></p>", Content_Type="text/html")
+    _write(user, "a.mbox", make_mail(1, "boas férias"), html)
+    _ingest(manager, user)
+
+    def found(term: str) -> list[Any]:
+        return _query(
+            user,
+            "SELECT m.subject FROM search JOIN messages m ON m.id = search.rowid"
+            f" WHERE search MATCH '{term}'",
+        )
+
+    assert found("FERIAS") == [("Mail 1",)]
+    assert found("anual") == [("Mail 2",)]
+    assert found("ana") == [("Mail 1",), ("Mail 2",)]
+
+
+def test_threads_without_gmail_id(manager: IngestionManager, user: UserContext) -> None:
+    _write(
+        user, "a.mbox",
+        make_mail(1), make_mail(2, References="<1@x>"), make_mail(3, In_Reply_To="<1@x>"), make_mail(4),
+    )
+    _ingest(manager, user)
+    assert _query(user, "SELECT count FROM threads ORDER BY count") == [(1,), (3,)]
+
+
+def test_zip_and_duplicates(manager: IngestionManager, user: UserContext) -> None:
+    """Newest file wins."""
+    old = _write(user, "old.mbox", make_mail(1, X_Gmail_Labels="Old"), make_mail(2))
+    os.utime(old, (1, 1))
+    with zipfile.ZipFile(user.source_dir / "new.zip", "w") as zf:
+        zf.writestr("Takeout/Mail/All.mbox", make_mbox(make_mail(1, X_Gmail_Labels="New")))
+
+    status = _ingest(manager, user)
+
+    assert (status["messages"], status["duplicates"]) == (2, 1)
+    assert _query(user, "SELECT name FROM labels") == [("New",)]
+
+
+def test_duplicate_leaves_no_empty_thread(manager: IngestionManager, user: UserContext) -> None:
+    _write(user, "a.mbox", make_mail(1, X_GM_THRID="7"), make_mail(1, X_GM_THRID="8"))
+    _ingest(manager, user)
+    assert _query(user, "SELECT count FROM threads") == [(1,)]
+
+
+def test_no_message_id(manager: IngestionManager, user: UserContext) -> None:
+    """Different emails without an id are all kept."""
+    _write(user, "a.mbox", *(make_mail(n, Message_ID="") for n in (1, 2, 2)))
+    status = _ingest(manager, user)
+    assert (status["messages"], status["duplicates"]) == (2, 1)
+
+
+def test_bad_mail_is_skipped(
+    manager: IngestionManager, user: UserContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = mime.parse_mail
+
+    def parse(raw: bytes) -> Any:
+        if b"poison" in raw:
+            raise RecursionError
+        return real(raw)
+
+    monkeypatch.setattr(index_writer, "parse_mail", parse)
+    _write(user, "a.mbox", make_mail(1), make_mail(2, "poison"), make_mail(3))
+
+    status = _ingest(manager, user)
+    assert (status["status"], status["messages"], status["skipped"]) == ("idle", 2, 1)
+
+
+def test_failure_keeps_old_index(manager: IngestionManager, user: UserContext) -> None:
+    path = _write(user, "a.mbox", make_mail(1))
+    _ingest(manager, user)
+
+    # Corrupt zip, then no emails, then no files.
+    broken = user.source_dir / "b.zip"
+    broken.write_bytes(b"nope")
+    assert "b.zip" in (_ingest(manager, user)["error"] or "")
+
+    broken.unlink()
+    path.write_bytes(b"garbage")
+    assert _ingest(manager, user)["error"] == ingestion._NO_MAIL
+
+    path.unlink()
+    assert _ingest(manager, user)["error"] == ingestion._NO_FILES
+
+    assert _query(user, "SELECT count(*) FROM messages") == [(1,)]
+    assert [path.name for path in user.data_dir.iterdir()] == ["index.db"]
+
+
+def test_unexpected_error_hides_details(
+    manager: IngestionManager, user: UserContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object) -> None:
+        raise sqlite3.OperationalError("/secret/path")
+
+    _write(user, "a.mbox", make_mail(1))
+    monkeypatch.setattr(index_writer.IndexWriter, "finish", fail)
+
+    status = _ingest(manager, user)
+    assert (status["status"], status["error"]) == ("failed", ingestion._UNEXPECTED)
+
+
+def test_user_state(manager: IngestionManager, user: UserContext) -> None:
+    path = _write(user, "a.mbox", make_mail(1))
+
+    # First visit starts ingestion.
+    assert manager.user_state(user) == {"user": "ana", "has_index": False, "source_changed": False}
+    _wait(manager, user)
+    assert manager.user_state(user) == {"user": "ana", "has_index": True, "source_changed": False}
+
+    _write(user, "b.mbox", make_mail(2))
+    assert manager.user_state(user)["source_changed"]
+
+    # Source removed: still readable, nothing to re-ingest.
+    path.unlink()
+    (user.source_dir / "b.mbox").unlink()
+    assert manager.user_state(user) == {"user": "ana", "has_index": True, "source_changed": False}
+
+
+def test_failed_first_run_is_not_retried(manager: IngestionManager, user: UserContext) -> None:
+    manager.user_state(user)
+    assert _wait(manager, user)["status"] == "failed"
+    manager.user_state(user)
+    assert manager.status(user)["status"] == "failed"
+
+
+@pytest.mark.parametrize("damage", ["version", "garbage"])
+def test_unusable_index_is_rebuilt(
+    manager: IngestionManager, user: UserContext, damage: str
+) -> None:
+    _write(user, "a.mbox", make_mail(1))
+    path = schema.index_path(user.data_dir)
+    path.parent.mkdir(parents=True)
+
+    if damage == "version":
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA user_version = 999")
+    else:
+        path.write_bytes(b"garbage" * 1000)
+
+    assert not manager.user_state(user)["has_index"]
+    _wait(manager, user)
+    assert manager.user_state(user)["has_index"]
+
+
+def test_queue_and_stop(
+    manager: IngestionManager, user: UserContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Second user waits; stop() aborts the first and leaves no file."""
+    reading, release = Event(), Event()
+    real = source.read_messages
+
+    def slow(mailbox: Any) -> Any:
+        reading.set()
+        release.wait(_TIMEOUT)
+        yield from real(mailbox)
+
+    monkeypatch.setattr(source, "read_messages", slow)
+    _write(user, "a.mbox", make_mail(1))
+    other = UserContext("bob", user.source_dir, tmp_path / "data" / "bob")
+
+    manager.start(user)
+    manager.start(other)
+    assert reading.wait(_TIMEOUT)
+    assert manager.status(user)["phase"] == "reading"
+    assert manager.status(other)["status"] == "queued"
+
+    manager._stopping.set()
+    release.set()
+    manager.stop()
+    assert manager.status(user)["status"] == "failed"
+    assert list(user.data_dir.iterdir()) == []
+
+
+def test_list_stamps(user: UserContext) -> None:
+    for name in ("a.mbox", "sub/b.ZIP", ".hidden/c.mbox", ".d.zip", "e.txt"):
+        path = user.source_dir / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"")
+    (user.source_dir / "link.mbox").symlink_to(user.source_dir / "a.mbox")
+    (user.source_dir / "folder.mbox").mkdir()
+
+    assert {stamp.name for stamp in source.list_stamps(user.source_dir)} == {"a.mbox", "sub/b.ZIP"}

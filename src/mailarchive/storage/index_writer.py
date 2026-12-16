@@ -1,0 +1,168 @@
+"""Build a new index beside the old one, then swap.
+
+    index.db.tmp ─► add() × n ─► finish() ─► rename to index.db
+                        └─ error: delete .tmp, index.db untouched
+"""
+import hashlib
+import os
+import sqlite3
+import zlib
+from enum import StrEnum
+from pathlib import Path
+from types import TracebackType
+from typing import Optional, Self
+
+from mailarchive.drivers.mime import Address, Mail, parse_mail
+from mailarchive.storage import schema
+from mailarchive.storage.source import SourceStamp
+
+_TEMP_SUFFIX = ".tmp"
+
+# 64-bit hex: short URLs, no realistic collisions.
+_KEY_LENGTH = 16
+
+# Longer texts are logs or dumps; keep the index small.
+_MAX_BODY_CHARS = 1_000_000
+
+
+class BadMailError(Exception):
+    """Email cannot be parsed."""
+
+
+class AddResult(StrEnum):
+    """Outcome of add()."""
+
+    ADDED = "added"
+    DUPLICATE = "duplicate"
+
+
+class IndexWriter:
+    """Use as a context manager, on one thread. Nothing is visible before finish()."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self._path = schema.index_path(data_dir)
+        self._temp = self._path.with_name(self._path.name + _TEMP_SUFFIX)
+
+        # Name/key → row id; saves a query per email.
+        self._thread_ids: dict[str, int] = {}
+        self._label_ids: dict[str, int] = {}
+
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self._temp.unlink(missing_ok=True)
+        self._db = sqlite3.connect(self._temp, isolation_level=None)
+        self._open()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        kind: Optional[type[BaseException]],
+        error: Optional[BaseException],
+        trace: Optional[TracebackType],
+    ) -> None:
+        # No-op after finish().
+        self._db.close()
+        self._temp.unlink(missing_ok=True)
+
+    def add(self, data: bytes) -> AddResult:
+        """Store one raw email. Raises BadMailError."""
+        try:
+            mail = parse_mail(data)
+        except Exception as e:
+            raise BadMailError(str(e)) from e
+
+        key = _hash(mail.message_id.encode() if mail.message_id else data)
+        sender = _people(mail.senders)
+        recipients = _people(mail.recipients)
+        files = [item.name for item in mail.attachments if not item.is_inline]
+
+        cursor = self._db.execute(
+            "INSERT OR IGNORE INTO messages"
+            " (key, thread_id, date, sender, recipients, subject, has_attachment)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                key, self._thread_id(_thread_key(mail, key)), mail.date,
+                sender, recipients, mail.subject, bool(files),
+            ),
+        )
+        if cursor.rowcount == 0:
+            return AddResult.DUPLICATE
+
+        message_id = cursor.lastrowid
+        self._db.execute("INSERT INTO raw VALUES (?, ?)", (message_id, zlib.compress(data)))
+        self._db.execute(
+            "INSERT INTO search (rowid, subject, people, body, attachment_names)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                message_id, mail.subject, f"{sender}\n{recipients}",
+                mail.text[:_MAX_BODY_CHARS], "\n".join(files),
+            ),
+        )
+        self._db.executemany(
+            "INSERT INTO message_labels (label_id, message_id) VALUES (?, ?)",
+            [(self._label_id(name), message_id) for name in mail.labels],
+        )
+        return AddResult.ADDED
+
+    def finish(self, stamps: list[SourceStamp]) -> None:
+        """Complete the index and replace the old one."""
+        self._db.executemany(
+            "INSERT INTO sources (name, size, mtime) VALUES (?, ?, ?)",
+            [(stamp.name, stamp.size, stamp.mtime) for stamp in stamps],
+        )
+        self._db.execute(schema.OPTIMIZE_SEARCH)
+        self._db.execute("COMMIT")
+
+        self._db.executescript(schema.CREATE_INDEXES + schema.FILL_THREADS)
+        self._db.execute(f"PRAGMA user_version = {schema.SCHEMA_VERSION}")
+        self._db.close()
+
+        # On disk before the rename, or a power cut could leave a broken index.
+        with open(self._temp, "rb+") as f:
+            os.fsync(f.fileno())
+        self._temp.replace(self._path)
+
+    def _open(self) -> None:
+        # No crash safety needed: an unfinished file is thrown away.
+        self._db.execute("PRAGMA journal_mode = OFF")
+        self._db.execute("PRAGMA synchronous = OFF")
+        self._db.executescript(schema.CREATE_TABLES)
+        self._db.execute("BEGIN")
+
+    def _thread_id(self, key: str) -> int:
+        return self._row_id(self._thread_ids, "INSERT INTO threads (key) VALUES (?)", key)
+
+    def _label_id(self, name: str) -> int:
+        return self._row_id(self._label_ids, "INSERT INTO labels (name) VALUES (?)", name)
+
+    def _row_id(self, cache: dict[str, int], insert: str, value: str) -> int:
+        if value not in cache:
+            row_id = self._db.execute(insert, (value,)).lastrowid
+            assert row_id is not None
+            cache[value] = row_id
+        return cache[value]
+
+
+def _thread_key(mail: Mail, message_key: str) -> str:
+    """Gmail's thread, else the first email of the reply chain, else itself."""
+    if mail.gmail_thread:
+        return _hash(f"gmail:{mail.gmail_thread}".encode())
+    if mail.references:
+        return _hash(mail.references[0].encode())
+    return message_key
+
+
+def _hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:_KEY_LENGTH]
+
+
+def _people(addresses: tuple[Address, ...]) -> str:
+    """Ana <ana@x.com>, bob@x.com"""
+    return ", ".join(_person(address) for address in addresses)
+
+
+def _person(address: Address) -> str:
+    if address.name and address.email:
+        return f"{address.name} <{address.email}>"
+    return address.name or address.email

@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from mailarchive.config import Config
 from mailarchive.services import users
-from mailarchive.types import UserContext
+from mailarchive.services.ingestion import IngestionManager
+from mailarchive.types import UserContext, UserStateDict
 
 router = APIRouter(prefix="/api/me", tags=["user"])
 
@@ -33,6 +34,7 @@ CurrentUser = Annotated[UserContext, Depends(current_user)]
 
 
 @router.get("")
-def get_me(user: CurrentUser) -> dict[str, str]:
-    """Name only; folder paths stay private."""
-    return {"user": user.user}
+def get_me(user: CurrentUser, request: Request) -> UserStateDict:
+    """Name and index state; folder paths stay private."""
+    manager: IngestionManager = request.app.state.ingestion
+    return manager.user_state(user)
