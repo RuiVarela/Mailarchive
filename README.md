@@ -1,0 +1,68 @@
+# Mailarchive
+
+Browse and search a Gmail Takeout archive. Self-hosted, read-only.
+
+**Status**: step 2 of 6. Zip, mbox and email parsing work; the app does not use them yet.
+
+## Setup
+Requires Python 3.12+.
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -e ".[dev]"
+
+mkdir -p working_folder/source/me   # Takeout .zip or .mbox files go here
+cp config.example.json config.json
+```
+
+## Run
+```bash
+python -m mailarchive
+curl http://localhost:8000/api/me
+```
+
+## Test
+```bash
+pytest
+mypy --strict src tests
+```
+
+## Configuration
+Read from `$MAILARCHIVE_CONFIG`, else `./config.json`.
+
+| Key | Purpose |
+|---|---|
+| `host` | Listen address (default `127.0.0.1`) |
+| `port` | Default `8000` |
+| `user_header` | Request header naming the user, e.g. `Remote-User` |
+| `source_pattern` | Mail folder, e.g. `/source/{user}` |
+| `data_pattern` | Index folder, e.g. `/data/{user}` |
+| `default_user` | User when the header is absent |
+| `default_source_dir` | Their mail folder; must exist |
+| `default_data_dir` | Their index folder |
+
+Set the header group (`user_header` and patterns), the `default_*` group, or both. A partial group stops startup.
+
+Behind an auth proxy:
+
+```json
+{
+  "host": "0.0.0.0",
+  "user_header": "Remote-User",
+  "source_pattern": "/source/{user}",
+  "data_pattern": "/data/{user}"
+}
+```
+
+## Security
+**The user header is trusted as is.** Anyone who reaches the app directly can read any archive.
+
+- Make the app reachable only through the proxy.
+- The proxy must overwrite the header sent by clients.
+- Leave `default_*` unset, or requests without the header see the default archive.
+
+## Documentation
+- [Specification](docs/global_spec.md)
+- [Backend](docs/backend.md)
+- [Frontend](docs/frontend.md)
