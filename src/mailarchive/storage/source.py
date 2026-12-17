@@ -15,6 +15,9 @@ from mailarchive.drivers.mbox import RawMessage, split_messages
 
 _MAIL_SUFFIXES = frozenset({MBOX_SUFFIX, ZIP_SUFFIX})
 
+# Likely Takeouts in a format we cannot read. ".gz" covers ".tar.gz".
+_UNSUPPORTED_SUFFIXES = frozenset({".tgz", ".gz"})
+
 
 class SourceError(Exception):
     """Source files are missing or unreadable. Message is safe to show."""
@@ -38,20 +41,18 @@ def list_stamps(source_dir: Path) -> list[SourceStamp]:
     """Every .zip and .mbox, newest first. Skips hidden files and symlinks."""
     stamps: list[SourceStamp] = []
 
-    for path in source_dir.rglob("*"):
-        relative = path.relative_to(source_dir)
-
-        if path.suffix.lower() not in _MAIL_SUFFIXES:
-            continue
-        if any(part.startswith(".") for part in relative.parts):
-            continue
-        if path.is_symlink() or not path.is_file():
-            continue
-
+    for path in _find_files(source_dir, _MAIL_SUFFIXES):
         stat = path.stat()
-        stamps.append(SourceStamp(relative.as_posix(), stat.st_size, stat.st_mtime_ns))
+        name = path.relative_to(source_dir).as_posix()
+        stamps.append(SourceStamp(name, stat.st_size, stat.st_mtime_ns))
 
     return sorted(stamps, key=lambda stamp: (-stamp.mtime, stamp.name))
+
+
+def list_unsupported(source_dir: Path) -> list[str]:
+    """Names of archives that will not be read, e.g. "takeout.tgz"."""
+    paths = _find_files(source_dir, _UNSUPPORTED_SUFFIXES)
+    return sorted(path.relative_to(source_dir).as_posix() for path in paths)
 
 
 def list_mailboxes(source_dir: Path, stamps: list[SourceStamp]) -> list[MboxEntry]:
@@ -62,6 +63,14 @@ def list_mailboxes(source_dir: Path, stamps: list[SourceStamp]) -> list[MboxEntr
         raise SourceError(str(e)) from e
 
 
+def list_without_mbox(
+    source_dir: Path, stamps: list[SourceStamp], mailboxes: list[MboxEntry]
+) -> list[str]:
+    """Names of files holding no mbox, e.g. a Takeout of photos."""
+    used = {mailbox.path for mailbox in mailboxes}
+    return [stamp.name for stamp in stamps if source_dir / stamp.name not in used]
+
+
 def read_messages(mailbox: MboxEntry) -> Iterator[RawMessage]:
     """Stream the raw emails of one mbox."""
     try:
@@ -69,3 +78,16 @@ def read_messages(mailbox: MboxEntry) -> Iterator[RawMessage]:
             yield from split_messages(stream)
     except ArchiveError as e:
         raise SourceError(str(e)) from e
+
+
+def _find_files(source_dir: Path, suffixes: frozenset[str]) -> Iterator[Path]:
+    """Files with these suffixes. Skips hidden files and symlinks."""
+    for path in source_dir.rglob("*"):
+        if path.suffix.lower() not in suffixes:
+            continue
+        if any(part.startswith(".") for part in path.relative_to(source_dir).parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+
+        yield path

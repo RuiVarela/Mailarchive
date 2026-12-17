@@ -31,6 +31,12 @@ _NO_FILES = "No .zip or .mbox files found"
 _NO_MAIL = "No emails found"
 _UNEXPECTED = "Ingestion failed, see server log"
 
+# Warnings, prefixed with the file name.
+_UNSUPPORTED = "unsupported format, ignored"
+_NO_MBOX = "no .mbox inside, ignored"
+_EMPTY_MBOX = "no emails found"
+_CONFLICTS = "{count} dropped as duplicates, but their content differs"
+
 
 class _Cancelled(Exception):
     """Server is stopping."""
@@ -46,9 +52,11 @@ class _Job:
         self.total_bytes = 0
         self.messages = 0
         self.duplicates = 0
+        self.conflicts = 0  # In the current mbox; also counted as duplicates.
         self.skipped = 0
         self.started = 0.0
         self.error: Optional[str] = None
+        self.warnings: list[str] = []
 
     def to_dict(self) -> IngestProgressDict:
         return {
@@ -61,6 +69,7 @@ class _Job:
             "skipped": self.skipped,
             "eta_seconds": self._eta(),
             "error": self.error,
+            "warnings": list(self.warnings),
         }
 
     def _eta(self) -> Optional[int]:
@@ -129,6 +138,7 @@ class IngestionManager:
     def _run(self, user: UserContext, job: _Job) -> None:
         job.started = time.monotonic()
         job.status = IngestStatus.RUNNING
+        _logger.info("Ingesting %s", user.user)
 
         try:
             self._ingest(user, job)
@@ -139,6 +149,7 @@ class IngestionManager:
                 time.monotonic() - job.started,
             )
         except _Cancelled:
+            _logger.warning("Ingestion cancelled for %s", user.user)
             self._fail(job, "Cancelled")
         except source.SourceError as e:
             _logger.error("Ingestion failed for %s: %s", user.user, e)
@@ -154,13 +165,26 @@ class IngestionManager:
         job.error = error
         job.status = IngestStatus.FAILED
 
+    def _warn(self, job: _Job, name: str, problem: str) -> None:
+        """Log, and show to the user."""
+        warning = f"{name}: {problem}"
+        _logger.warning("%s", warning)
+        job.warnings.append(warning)
+
     def _ingest(self, user: UserContext, job: _Job) -> None:
+        # Before any failure: may explain why there is nothing to ingest.
+        for name in source.list_unsupported(user.source_dir):
+            self._warn(job, name, _UNSUPPORTED)
+
         # Stamped before reading: a file changed meanwhile shows as changed.
         stamps = source.list_stamps(user.source_dir)
         if not stamps:
             raise source.SourceError(_NO_FILES)
 
         mailboxes = source.list_mailboxes(user.source_dir, stamps)
+        for name in source.list_without_mbox(user.source_dir, stamps, mailboxes):
+            self._warn(job, name, _NO_MBOX)
+
         job.total_bytes = sum(mailbox.size for mailbox in mailboxes)
         job.phase = IngestPhase.READING
 
@@ -168,10 +192,19 @@ class IngestionManager:
             finished_bytes = 0
 
             for mailbox in mailboxes:
+                is_empty = True
+                job.conflicts = 0
+
                 for message in source.read_messages(mailbox):
+                    is_empty = False
                     self._check_stopping()
-                    self._add(writer, message.data, job)
+                    self._add(writer, message.data, job, mailbox.label, message.end)
                     job.done_bytes = finished_bytes + message.end
+
+                if is_empty:
+                    self._warn(job, mailbox.label, _EMPTY_MBOX)
+                if job.conflicts:
+                    self._warn(job, mailbox.label, _CONFLICTS.format(count=job.conflicts))
 
                 finished_bytes += mailbox.size
                 job.done_bytes = finished_bytes
@@ -181,20 +214,31 @@ class IngestionManager:
                 raise source.SourceError(_NO_MAIL)
 
             job.phase = IngestPhase.FINALIZING
+            _logger.info("Finalizing %s", user.user)
             writer.finish(stamps)
 
-    def _add(self, writer: IndexWriter, data: bytes, job: _Job) -> None:
+    def _add(
+        self, writer: IndexWriter, data: bytes, job: _Job, label: str, end: int
+    ) -> None:
         try:
             result = writer.add(data)
         except BadMailError:
-            _logger.exception("Skipping an email near byte %d", job.done_bytes)
+            # Counted, not listed: there may be thousands.
+            _logger.warning("%s: skipping email ending at byte %d", label, end, exc_info=True)
             job.skipped += 1
             return
 
-        if result == AddResult.DUPLICATE:
-            job.duplicates += 1
-        else:
+        if result == AddResult.ADDED:
             job.messages += 1
+            return
+
+        job.duplicates += 1
+        if result == AddResult.CONFLICT:
+            _logger.warning(
+                "%s: dropping email ending at byte %d, same Message-ID but other content",
+                label, end,
+            )
+            job.conflicts += 1
 
     def _check_stopping(self) -> None:
         if self._stopping.is_set():

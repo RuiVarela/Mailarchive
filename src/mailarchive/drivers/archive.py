@@ -33,6 +33,11 @@ class MboxEntry:
     member: Optional[str]  # Name inside the zip; None for a plain file.
     size: int  # Uncompressed bytes: progress total.
 
+    @property
+    def label(self) -> str:
+        """For messages: "takeout.zip/Takeout/Mail/All.mbox"."""
+        return f"{self.path.name}/{self.member}" if self.member else self.path.name
+
 
 def list_mboxes(path: Path) -> list[MboxEntry]:
     """Mboxes in one file; empty for other file types."""

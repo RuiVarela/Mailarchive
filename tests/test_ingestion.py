@@ -1,4 +1,5 @@
 """Ingestion: from source files to a finished index."""
+import logging
 import os
 import sqlite3
 import time
@@ -132,6 +133,21 @@ def test_zip_and_duplicates(manager: IngestionManager, user: UserContext) -> Non
     assert _query(user, "SELECT name FROM labels") == [("New",)]
 
 
+def test_conflicting_duplicates_warn(
+    manager: IngestionManager, user: UserContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Same id: other labels are fine, other content is not."""
+    _write(
+        user, "a.mbox",
+        make_mail(1, X_Gmail_Labels="Old"), make_mail(1, X_Gmail_Labels="New"), make_mail(1, "other"),
+    )
+    status = _ingest(manager, user)
+
+    assert (status["messages"], status["duplicates"]) == (1, 2)
+    assert status["warnings"] == [f"a.mbox: {ingestion._CONFLICTS.format(count=1)}"]
+    assert "a.mbox: dropping email ending at byte" in caplog.text
+
+
 def test_duplicate_leaves_no_empty_thread(manager: IngestionManager, user: UserContext) -> None:
     _write(user, "a.mbox", make_mail(1, X_GM_THRID="7"), make_mail(1, X_GM_THRID="8"))
     _ingest(manager, user)
@@ -160,6 +176,62 @@ def test_bad_mail_is_skipped(
 
     status = _ingest(manager, user)
     assert (status["status"], status["messages"], status["skipped"]) == ("idle", 2, 1)
+
+
+def test_skipped_mail_log_names_file(
+    manager: IngestionManager,
+    user: UserContext,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(_: bytes) -> None:
+        raise RecursionError
+
+    monkeypatch.setattr(index_writer, "parse_mail", fail)
+    _write(user, "a.mbox", make_mail(1))
+    _ingest(manager, user)
+
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "a.mbox" in record.getMessage()
+
+
+def test_source_warnings(
+    manager: IngestionManager, user: UserContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Files that contribute nothing are reported; good ones are still ingested."""
+    _write(user, "good.mbox", make_mail(1))
+    (user.source_dir / "bad.mbox").write_bytes(b"garbage")
+    (user.source_dir / "old.tgz").write_bytes(b"")
+    with zipfile.ZipFile(user.source_dir / "photos.zip", "w") as zf:
+        zf.writestr("Takeout/a.jpg", b"")
+    with zipfile.ZipFile(user.source_dir / "mail.zip", "w") as zf:
+        zf.writestr("Takeout/Empty.mbox", b"")
+
+    status = _ingest(manager, user)
+
+    assert (status["status"], status["messages"]) == ("idle", 1)
+    assert set(status["warnings"]) == {
+        f"old.tgz: {ingestion._UNSUPPORTED}",
+        f"photos.zip: {ingestion._NO_MBOX}",
+        f"bad.mbox: {ingestion._EMPTY_MBOX}",
+        f"mail.zip/Takeout/Empty.mbox: {ingestion._EMPTY_MBOX}",
+    }
+    assert all(warning in caplog.text for warning in status["warnings"])
+
+
+def test_warnings_reset_and_survive_failure(
+    manager: IngestionManager, user: UserContext
+) -> None:
+    archive = user.source_dir / "takeout.tar.gz"
+    archive.write_bytes(b"")
+
+    status = _ingest(manager, user)
+    assert status["error"] == ingestion._NO_FILES
+    assert status["warnings"] == [f"takeout.tar.gz: {ingestion._UNSUPPORTED}"]
+
+    archive.unlink()
+    _write(user, "a.mbox", make_mail(1))
+    assert _ingest(manager, user)["warnings"] == []
 
 
 def test_failure_keeps_old_index(manager: IngestionManager, user: UserContext) -> None:

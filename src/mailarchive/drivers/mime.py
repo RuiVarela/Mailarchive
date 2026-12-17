@@ -24,6 +24,11 @@ _MESSAGE_ID = re.compile(r"<\s*([^<>\s]+)\s*>")
 _UNSAFE_NAME_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _PATH_SEPARATORS = re.compile(r"[/\\]")
 
+_HEADERS_END = re.compile(rb"\n(?=\r?\n)")  # Before the blank line.
+
+# With its folded lines, which start with a space or tab.
+_LABELS_HEADER = re.compile(rb"^X-Gmail-Labels:.*(?:\n[ \t].*)*\n?", re.IGNORECASE | re.MULTILINE)
+
 
 @dataclass(frozen=True)
 class Address:
@@ -102,7 +107,20 @@ def parse_mail(raw: bytes) -> Mail:
     )
 
 
+def same_content(first: bytes, second: bytes) -> bool:
+    """Compare raw emails, ignoring Gmail labels: they change between Takeouts."""
+    return first == second or _without_labels(first) == _without_labels(second)
+
+
 # --- Headers ---
+
+
+def _without_labels(raw: bytes) -> bytes:
+    end = _HEADERS_END.search(raw)
+    split = end.end() if end else len(raw)
+
+    # Headers only: the body may quote the same line.
+    return _LABELS_HEADER.sub(b"", raw[:split]) + raw[split:]
 
 
 def _read_headers(message: Message) -> _Headers:

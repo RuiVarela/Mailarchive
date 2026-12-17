@@ -22,8 +22,11 @@ drivers/   zip, mbox, MIME
 | `types.py` | `UserContext`, enums, response shapes |
 | `routes/user.py` | `CurrentUser` dependency, `GET /api/me` |
 | `routes/ingest.py` | Start, progress |
+| `routes/mail.py` | Labels, conversations, HTML, attachments |
 | `services/users.py` | Header to `UserContext` |
 | `services/ingestion.py` | Background jobs, index state |
+| `services/search.py` | Query text to `MailFilter` |
+| `services/mail.py` | Pages, conversations, HTML, attachments |
 | `storage/source.py` | Find source files, stream raw emails |
 | `storage/schema.py` | Tables, schema version |
 | `storage/index_writer.py` | Build and swap the index |
@@ -76,13 +79,32 @@ Measured on 500 MB of synthetic mail (8,341 messages): 7.5 s from `.mbox`, 8.6 s
 | Endpoint | Purpose | State |
 |---|---|---|
 | `GET /api/me` | `{"user": "ana", "has_index": true, "source_changed": false}` | Done |
-| `GET /api/labels` | Names, counts | Planned |
-| `GET /api/threads?q=&label=&cursor=` | Newest first, paginated | Planned |
-| `GET /api/threads/{key}` | Messages in a thread | Planned |
-| `GET /api/messages/{key}/html?images=blocked\|allowed` | Safe HTML | Planned |
-| `GET /api/messages/{key}/attachments/{n}` | Download | Planned |
+| `GET /api/labels` | Names, conversation counts | Done |
+| `GET /api/threads?q=&label=&cursor=` | Newest first, 50 per page | Done |
+| `GET /api/threads/{key}` | Emails in a conversation, oldest first | Done |
+| `GET /api/messages/{key}/html?images=blocked\|allowed` | HTML for an iframe; 404 if the email has none | Done |
+| `GET /api/messages/{key}/attachments/{n}` | Download; `n` is the position in the message's `attachments` | Done |
 | `POST /api/ingest` | Start (202) | Done |
 | `GET /api/ingest/status` | Progress | Done |
+
+Mail endpoints return 409 without a usable index, 404 for unknown keys, 400 for a bad cursor. Response shapes: `types.py`.
+
+## Search
+
+```
+q ─► parse_query ─► MailFilter ─► _Query (SQL) ─► threads with a matching email
+```
+
+- One email must satisfy every condition.
+- Text and `subject:`: FTS5, every term quoted. Whole words, unless `word*`.
+- `from:`, `to:`: part of a name or address, by scanning `messages`.
+- `label:`: full name. All of these ignore case and accents.
+- `after:` includes the day, `before:` excludes it. UTC.
+- Invalid operators are searched as text. Operators without a value, and punctuation, are ignored.
+- Cursor: `<last_date>_<thread id>` of the last row.
+- Snippet: from the newest matching email.
+
+Measured on 100,000 synthetic emails: 1 ms to browse, up to about 200 ms to search.
 
 ## Index
 One SQLite file per user: `<data_dir>/index.db`. It holds each raw email, compressed: zips cannot be read from an offset. Once ingested, mail is readable without the source.
@@ -97,7 +119,7 @@ One SQLite file per user: `<data_dir>/index.db`. It holds each raw email, compre
 | `message_labels` | Email and label | `label_id, message_id` |
 | `sources` | Ingested file | `name, size, mtime` |
 
-- `messages.key`: hash of `Message-ID`, else of the raw email. Used in URLs; stable across ingests. A repeated key is a duplicate and is dropped.
+- `messages.key`: hash of `Message-ID`, else of the raw email. Used in URLs; stable across ingests. A repeated key is a duplicate and is dropped, with a warning if the content differs (`X-Gmail-Labels` aside).
 - Thread: `X-GM-THRID`, else first reference, else the email itself. Its subject is the oldest email's.
 - Labels: `X-Gmail-Labels`. Gmail localizes them, so none are hard-coded.
 - Unknown dates: null in `messages`, 0 in `threads`.
@@ -108,12 +130,13 @@ One SQLite file per user: `<data_dir>/index.db`. It holds each raw email, compre
 
 ```
 scan *.zip, *.mbox ─► split ─► parse ─► index.db.tmp ─► optimize ─► rename to index.db
-                                 └─ bad email: log, skipped++
+                                 └─ bad email: log with file name, skipped++
 ```
 
 - Always a full rebuild. The rename is atomic: an error or crash keeps the old index.
 - Newest file first: its labels win on duplicates.
 - Fails if a file is corrupt, or if there are no files or no emails. A partial index never replaces a good one.
+- `warnings`, also logged: `.tgz`/`.gz` files, zips without an mbox, mboxes without emails, conflicting duplicates (one count per mbox). Kept on failure, cleared by the next job.
 - One job at a time; others are `queued`. State is in memory.
 - `GET /api/me` starts the first ingestion. After a failure, only `POST /api/ingest` retries.
 - `source_changed`: files differ from `sources`. False if all files are gone.
@@ -122,15 +145,18 @@ scan *.zip, *.mbox ─► split ─► parse ─► index.db.tmp ─► optimize
 
 ```json
 {"status": "running", "phase": "reading", "done_bytes": 1145766059, "total_bytes": 3000135966,
- "messages": 14389, "duplicates": 0, "skipped": 0, "eta_seconds": 100, "error": null}
+ "messages": 14389, "duplicates": 0, "skipped": 0, "eta_seconds": 100, "error": null,
+ "warnings": ["photos.zip: no .mbox inside, ignored"]}
 ```
 
 `status`: `idle | queued | running | failed`. `phase`: `reading | finalizing`, or null. Bytes are uncompressed.
 
 Measured on a 3 GB synthetic mbox in a 2.2 GB zip (38,928 emails): 166 s, 100 MB of memory, 2.3 GB index, status requests under 20 ms.
 
-## Hostile HTML (planned)
-- CSP: `sandbox`, `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'`.
+## Hostile HTML
+- CSP: no scripts, forms, frames or remote content; inline styles and `data:` images only.
+- CSP `sandbox` must allow what the iframe's attribute allows: the stricter wins.
+- `<base target="_blank">` opens links in a new tab. No referrer, no DNS prefetch.
 - `images=allowed` adds `http: https:` to `img-src`.
 - `cid:` images become `data:` URIs.
-- Attachments: `Content-Disposition: attachment`, `nosniff`.
+- Attachments: `Content-Disposition: attachment`, `nosniff`, always `application/octet-stream`.

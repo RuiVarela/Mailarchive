@@ -33,13 +33,16 @@ Remote-User: ana ─► /source/ana (mail, read-only)
 - Copies emails into the index, compressed. Disk: roughly the zip's size, plus the search index.
 - Starts on first visit, or on request.
 - Reports progress, email, duplicate and skipped counts, and time left.
+- Warns about files that give no email, and dropped duplicates whose content differs.
 - Skips and logs bad emails. A corrupt file stops ingestion and keeps the old index.
 - A new Takeout replaces the old index. The old one stays usable meanwhile.
 
-## Search (planned)
-Words, `"phrases"`, `from:`, `to:`, `subject:`, `label:`, `before:`, `after:`, `has:attachment`. Ignores case and accents.
+## Search
+Words, `"phrases"`, `word*`, `from:`, `to:`, `subject:`, `label:`, `before:`, `after:`, `has:attachment`. Ignores case and accents.
 
-## Reading mail (planned)
+## Reading mail
+The API is built; the UI is planned.
+
 - Conversations, newest first. Gmail labels.
 - Scripts never run. Remote images load only on request.
 - Attachments are downloaded, never displayed.

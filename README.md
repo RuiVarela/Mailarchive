@@ -2,7 +2,7 @@
 
 Browse and search a Gmail Takeout archive. Self-hosted, read-only.
 
-**Status**: step 3 of 6. Ingestion works; there is no search API or UI yet.
+**Status**: step 4 of 6. Ingestion and the search API work; there is no UI yet.
 
 ## Setup
 Requires Python 3.12+.
@@ -22,6 +22,7 @@ python -m mailarchive
 curl http://localhost:8000/api/me              # First call starts ingestion
 curl http://localhost:8000/api/ingest/status   # Progress
 curl -X POST http://localhost:8000/api/ingest  # Re-ingest
+curl "http://localhost:8000/api/threads?q=from:ana+report"  # Search
 ```
 
 ## Test

@@ -4,7 +4,7 @@ from email.message import EmailMessage
 
 import pytest
 
-from mailarchive.drivers.mime import Address, parse_mail
+from mailarchive.drivers.mime import Address, parse_mail, same_content
 from mailarchive.drivers.text import decode_bytes, decode_text, html_to_text
 
 _JAN_1 = 1704103200  # 2024-01-01 10:00 UTC
@@ -63,6 +63,19 @@ def test_full_mail() -> None:
     assert (image.data, image.content_id, image.is_inline) == (_PNG, "img1", True)
     assert (pdf.name, pdf.data, pdf.is_inline) == ("conta março.pdf", b"%PDF", False)
     assert embedded.name == "attachment.eml" and b"inner body" in embedded.data
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        (b"A: 1\nB: 2\n\nbody", True),  # No labels.
+        (b"A: 1\nx-gmail-labels: c,\n d,\n\te\nB: 2\n\nbody", True),  # Folded.
+        (b"A: 1\nX-Gmail-Labels: a\nB: 3\n\nbody", False),
+        (b"A: 1\nX-Gmail-Labels: a\nB: 2\n\nbody\nX-Gmail-Labels: z\n", False),  # In the body.
+    ],
+)
+def test_same_content(other: bytes, expected: bool) -> None:
+    assert same_content(b"A: 1\nX-Gmail-Labels: a\nB: 2\n\nbody", other) == expected
 
 
 def test_embedded_mail_with_broken_header() -> None:
@@ -180,3 +193,8 @@ def test_mutated_mail_never_raises() -> None:
             text.encode()
         for item in mail.attachments:
             item.name.encode()
+
+
+def test_same_content_crlf() -> None:
+    """Labels as the last header."""
+    assert same_content(b"A: 1\r\nX-Gmail-Labels: a\r\n\r\nbody", b"A: 1\r\n\r\nbody")

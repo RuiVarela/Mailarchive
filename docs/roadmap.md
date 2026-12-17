@@ -9,23 +9,11 @@ Start here to continue the work. Conventions: [AGENTS.md](../AGENTS.md). Design:
 | 1. Config, user resolution | Done |
 | 2. Zip, mbox and MIME drivers | Done |
 | 3. Index, ingestion, progress | Done |
-| 4. API, search | **Next** |
-| 5. Frontend | Planned |
+| 4. API, search | Done |
+| 5. Frontend | **Next** |
 | 6. Docker | Planned |
 
 Update the docs with each step. Keep `pytest` and `mypy --strict src tests` passing.
-
-## Step 4: API, search
-Endpoints: [backend.md](backend.md#api). Each must take `CurrentUser`.
-
-- `services/search.py`: query text to a structured filter. `services/mail.py`: threads, messages, HTML, attachments. SQL stays in `storage/index_reader.py`.
-- Operators: words, `"phrases"`, `word*`, `from:`, `to:`, `subject:`, `label:`, `before:`, `after:`, `has:attachment`.
-- Quote every term before FTS5, so no input is a syntax error.
-- `search.people` mixes senders and recipients: `from:` and `to:` must use `messages.sender` and `messages.recipients`. Keep them accent-insensitive.
-- Threads: newest first, cursor on `(last_date, id)`, index `threads_by_date`. Results show a `snippet()`.
-- Open an email: read `raw`, decompress, `parse_mail`. `storage` wraps the driver.
-- Serve email HTML as described in [backend.md](backend.md#hostile-html-planned).
-- Tests: every operator, accents, malformed queries; a user cannot read another's threads, messages or attachments.
 
 ## Step 5: Frontend
 Design: [frontend.md](frontend.md). Reuse from the Moments project, normally at `../moments`, under `src/moments/static/`:
@@ -61,7 +49,7 @@ Consequence of rebuilding: the index mirrors the source folder. Remove an old zi
 Only synthetic mail has been tested. With a real Takeout:
 
 - `messages` is close to Gmail's count. If far lower, the separator rule in `drivers/mbox.py` may be wrong: it expects a blank line before `From `.
-- `duplicates` is low for a single export. Different emails sharing a `Message-ID` are dropped as duplicates.
+- `duplicates` is low for a single export. Different emails sharing a `Message-ID` are dropped as duplicates, with a warning.
 - Each file of a multi-part export is a complete zip. `.z01`-style pieces are not supported.
 
 Missing test: two zips in one source folder.

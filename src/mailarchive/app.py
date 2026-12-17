@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from mailarchive.config import Config
-from mailarchive.routes import ingest, user
+from mailarchive.routes import ingest, mail, user
 from mailarchive.services.ingestion import IngestionManager
 
 
@@ -24,5 +24,6 @@ def create_app(config: Config) -> FastAPI:
 
     app.include_router(user.router)
     app.include_router(ingest.router)
+    app.include_router(mail.router)
 
     return app

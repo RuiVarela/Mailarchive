@@ -12,7 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Optional, Self
 
-from mailarchive.drivers.mime import Address, Mail, parse_mail
+from mailarchive.drivers.mime import Address, Mail, parse_mail, same_content
 from mailarchive.storage import schema
 from mailarchive.storage.source import SourceStamp
 
@@ -34,6 +34,7 @@ class AddResult(StrEnum):
 
     ADDED = "added"
     DUPLICATE = "duplicate"
+    CONFLICT = "conflict"  # Dropped as a duplicate, but the content differs.
 
 
 class IndexWriter:
@@ -87,7 +88,7 @@ class IndexWriter:
             ),
         )
         if cursor.rowcount == 0:
-            return AddResult.DUPLICATE
+            return AddResult.DUPLICATE if self._is_stored(key, data) else AddResult.CONFLICT
 
         message_id = cursor.lastrowid
         self._db.execute("INSERT INTO raw VALUES (?, ?)", (message_id, zlib.compress(data)))
@@ -129,6 +130,13 @@ class IndexWriter:
         self._db.execute("PRAGMA synchronous = OFF")
         self._db.executescript(schema.CREATE_TABLES)
         self._db.execute("BEGIN")
+
+    def _is_stored(self, key: str, data: bytes) -> bool:
+        """True if the email kept under this key has the same content."""
+        [kept] = self._db.execute(
+            "SELECT data FROM raw JOIN messages ON id = message_id WHERE key = ?", (key,)
+        ).fetchone()
+        return same_content(zlib.decompress(kept), data)
 
     def _thread_id(self, key: str) -> int:
         return self._row_id(self._thread_ids, "INSERT INTO threads (key) VALUES (?)", key)
