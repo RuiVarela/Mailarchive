@@ -8,6 +8,8 @@
    │ labels │ rows…             │
    │        │ end ─► visible: next page
    └────────┴───────────────────┘
+
+   Returns { show(route) }: another label changes the rows, not the page.
 */
 
 import { getMe, listLabels, listThreads } from "../api.js";
@@ -16,7 +18,7 @@ import { labelList } from "../components/label-list.js";
 import { searchHelp } from "../components/search-help.js";
 import { searchInput } from "../components/search-input.js";
 import { threadRow } from "../components/thread-row.js";
-import { MAX_QUERY_CHARS, RoutePath } from "../constants.js";
+import { HTTP_CONFLICT, MAX_QUERY_CHARS, RoutePath } from "../constants.js";
 import { clear, errorBox, h, icon } from "../dom.js";
 import { getList, saveList } from "../list-store.js";
 
@@ -27,8 +29,9 @@ const PRELOAD_MARGIN = "600px";
 
 const LabelsState = Object.freeze({ OPEN: "open", CLOSED: "closed" });
 
-export async function renderThreads(app, route, { signal, reload }) {
-  const label = route.path === RoutePath.LABEL ? route.id : null;
+export async function renderThreads(app, firstRoute, { signal, reload }) {
+  let route = firstRoute;
+  let label = labelOf(route);
   const saved = getList(route);
 
   const [me, labels, firstPage] = await Promise.all([
@@ -38,19 +41,13 @@ export async function renderThreads(app, route, { signal, reload }) {
   ]);
   if (signal.aborted) return;
 
+  const sidebar = labelList(labels);
   const rows = h("div", {});
   const end = h("div", { className: "list-end" });
   const section = h("main", { className: "section" }, rows, end);
-  const layout = h("div", { className: "mail-layout" },
-    labelList({ user: me.user, labels, current: route }),
-    section,
-  );
+  const layout = h("div", { className: "mail-layout" }, sidebar.el, section);
 
-  const search = searchInput({
-    placeholder: label ? `Search ${label}` : "Search mail",
-    value: saved.query,
-    onChange: scheduleSearch,
-  });
+  const search = searchInput({ onChange: scheduleSearch });
   search.input.maxLength = MAX_QUERY_CHARS;
 
   app.append(
@@ -64,6 +61,8 @@ export async function renderThreads(app, route, { signal, reload }) {
     ingestBanner({ me, signal, reload }),
     layout,
   );
+  sidebar.restoreScroll();
+  showRoute(saved.query);
 
   let list = saved;
   let timer = null;
@@ -89,6 +88,44 @@ export async function renderThreads(app, route, { signal, reload }) {
     showRows(list.threads);
   }
 
+  return { show };
+
+  async function show(next) {
+    clearTimeout(timer);
+    route = next;
+    label = labelOf(route);
+    layout.dataset.labels = LabelsState.CLOSED;
+
+    const known = getList(route);
+    showRoute(known.query);
+
+    if (!known.threads) {
+      await runSearch(known.query);
+      return;
+    }
+
+    startRequests();
+    list = known;
+    clear(rows);
+    section.scrollTop = 0;
+    showRows(list.threads);
+  }
+
+  // Everything around the rows.
+  function showRoute(query) {
+    sidebar.select(route);
+    search.setText(query);
+    search.input.placeholder = label ? `Search ${label}` : "Search mail";
+  }
+
+  // Late answers for the previous list must not show up.
+  function startRequests() {
+    requests.abort();
+    requests = new AbortController();
+    isLoading = false;
+    return requests.signal;
+  }
+
   function toggleLabels() {
     const isOpen = layout.dataset.labels === LabelsState.OPEN;
     layout.dataset.labels = isOpen ? LabelsState.CLOSED : LabelsState.OPEN;
@@ -100,22 +137,28 @@ export async function renderThreads(app, route, { signal, reload }) {
   }
 
   async function runSearch(query) {
-    // Late answers to the previous search must not show up.
-    requests.abort();
-    requests = new AbortController();
-    const { signal: current } = requests;
-    isLoading = false;
+    const current = startRequests();
+
+    // The old rows stay meanwhile: do not load more of them.
+    isLoading = true;
 
     try {
       const page = await listThreads({ query, label }, current);
       if (current.aborted) return;
 
+      isLoading = false;
       clear(rows);
       section.scrollTop = 0;
       list = { query, threads: [], cursor: null };
       addPage(page);
     } catch (error) {
       if (current.aborted) return;
+
+      isLoading = false;
+      if (error.status === HTTP_CONFLICT) {
+        reload();
+        return;
+      }
 
       // The old rows would pass for results.
       clear(rows);
@@ -172,4 +215,8 @@ export async function renderThreads(app, route, { signal, reload }) {
   function showError(error, onRetry) {
     end.replaceChildren(errorBox(error.message, onRetry));
   }
+}
+
+function labelOf(route) {
+  return route.path === RoutePath.LABEL ? route.id : null;
 }

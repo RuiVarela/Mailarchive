@@ -1,15 +1,20 @@
-/* Sidebar: user name, Gmail's sections, then the user's labels. */
+/* Sidebar: Gmail's sections, then the user's labels.
+
+   Returns { el, select(route), restoreScroll() }.
+*/
 
 import { LabelKind, RoutePath } from "../constants.js";
 import { h } from "../dom.js";
 import { Route } from "../router.js";
 
-export function labelList({ user, labels, current }) {
+// Kept while a conversation is open.
+let scrollTop = 0;
+
+export function labelList(labels) {
   const link = (route, name, count = null) =>
     h("a", {
       className: "label-link",
       href: route,
-      "aria-current": route.toString() === current.toString() ? "page" : null,
     },
       h("span", {}, name),
       count === null ? null : h("span", { className: "label-count" }, count.toLocaleString()),
@@ -22,11 +27,33 @@ export function labelList({ user, labels, current }) {
 
   const own = links(LabelKind.USER);
 
-  return h("nav", { className: "labels", "aria-label": "Labels" },
-    h("div", { className: "labels-user" }, user),
+  const el = h("nav", { className: "labels", "aria-label": "Labels" },
     link(new Route(RoutePath.ALL), "All mail"),
     links(LabelKind.SYSTEM),
     own.length ? h("h2", { className: "labels-title" }, "Labels") : null,
     own,
   );
+
+  el.addEventListener("scroll", () => {
+    scrollTop = el.scrollTop;
+  });
+
+  return {
+    el,
+
+    select(route) {
+      for (const item of el.querySelectorAll(".label-link")) {
+        if (item.getAttribute("href") === route.toString()) {
+          item.setAttribute("aria-current", "page");
+        } else {
+          item.removeAttribute("aria-current");
+        }
+      }
+    },
+
+    // Once in the page: before, there is nothing to scroll.
+    restoreScroll() {
+      el.scrollTop = scrollTop;
+    },
+  };
 }

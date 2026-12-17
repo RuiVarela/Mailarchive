@@ -39,5 +39,11 @@ export function searchInput({ placeholder = "Search", title, value = "", onChang
     input.focus();
   });
 
-  return { el: container, input };
+  // Show another text without searching.
+  function setText(text) {
+    input.value = text;
+    clearBtn.hidden = !text;
+  }
+
+  return { el: container, input, setText };
 }

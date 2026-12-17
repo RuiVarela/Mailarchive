@@ -11,7 +11,7 @@ main ─► views ─► components
 
 | File | Role |
 |---|---|
-| `js/main.js` | Show the view for the route; abort the previous one |
+| `js/main.js` | Show the view for the route: update the list, or abort the previous view |
 | `js/router.js` | `location.hash` to `Route` |
 | `js/api.js` | Endpoints and URLs |
 | `js/ingest.js` | Start and follow ingestion |
@@ -31,7 +31,7 @@ main ─► views ─► components
 Any view shows the progress page instead when the API answers 409 (no index).
 
 ## Views
-- **Threads**: sidebar (Gmail's sections, then the user's labels), search, infinite list. "Back" restores search, pages and scroll.
+- **Threads**: sidebar (Gmail's sections, then the user's labels), search, infinite list. Another label changes only the rows; the page and the sidebar stay. "Back" restores search, pages and scroll.
 - **Search help**: the "?" button. Update `components/search-help.js` when operators change.
 - **Thread**: only the last email starts open. Attachments below each email.
 - **Progress**: full page on first ingest. Later ones show a banner above the old index.

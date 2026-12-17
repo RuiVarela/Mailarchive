@@ -177,6 +177,74 @@ def test_labels(page: "playwright_api.Page", mail_dir: Path) -> None:
     _wait_rows(page, 1)
 
 
+def test_label_change_keeps_page(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Only the list changes: same sidebar, same scroll, also after a conversation."""
+    _write(
+        mail_dir, *(make_mail(n, X_Gmail_Labels=f"L{n:02}") for n in range(60)),
+        make_mail(60, X_Gmail_Labels="L58"),
+    )
+    page.goto("/")
+    page.wait_for_selector(_ROW)
+
+    page.evaluate("document.querySelector('.labels').dataset.same = 'yes'")
+    page.locator(".label-link", has_text="L58").scroll_into_view_if_needed()
+    top = page.evaluate("document.querySelector('.labels').scrollTop")
+    assert top > 0
+
+    page.fill(".search-input-field", "nothing")
+    _wait_rows(page, 0)
+    page.locator(".label-link", has_text="L58").click()
+    _wait_rows(page, 2)
+    assert page.get_attribute(".labels", "data-same") == "yes"
+    assert page.evaluate("document.querySelector('.labels').scrollTop") == top
+    assert "L58" in (page.text_content(".label-link[aria-current]") or "")
+    assert page.input_value(".search-input-field") == ""
+    assert page.get_attribute(".search-input-field", "placeholder") == "Search L58"
+
+    # The browser's "back" too, with the search of that list.
+    page.go_back()
+    _wait_rows(page, 0)
+    assert page.input_value(".search-input-field") == "nothing"
+    page.go_forward()
+    _wait_rows(page, 2)
+
+    page.locator(_ROW).first.click()
+    page.click(".toolbar-back")
+    _wait_rows(page, 2)
+    assert page.evaluate("document.querySelector('.labels').scrollTop") == top
+
+
+def test_late_answer_is_dropped(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Two quick clicks: the first label's slow answer must not show."""
+    _write(mail_dir, make_mail(1, X_Gmail_Labels="Slow"), make_mail(2, X_Gmail_Labels="Fast"))
+    page.goto("/")
+    _wait_rows(page, 2)
+
+    def delay(route: "playwright_api.Route") -> None:
+        page.wait_for_timeout(_SETTLE_MS)
+        route.continue_()
+
+    page.route("**/api/threads?*label=Slow*", delay)
+    page.click("text=Slow")
+    page.click("text=Fast")
+    _wait_rows(page, 1)
+    page.wait_for_timeout(2 * _SETTLE_MS)
+    assert "Mail 2" in (page.text_content(_ROW) or "")
+
+
+def test_list_starts_at_top(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """A label opened for the first time does not inherit the scroll."""
+    _write(mail_dir, *(make_mail(n, X_Gmail_Labels="Work") for n in range(45)))
+    page.goto("/")
+    _wait_rows(page, 45)
+    page.evaluate("document.querySelector('.section').scrollTop = 300")
+
+    page.click("text=Work")
+    page.wait_for_function("() => document.querySelector('.section').scrollTop === 0")
+    page.go_back()
+    page.wait_for_function("() => document.querySelector('.section').scrollTop === 300")
+
+
 def test_sidebar_groups(page: "playwright_api.Page", mail_dir: Path) -> None:
     """Gmail's sections above the "Labels" title, the user's below."""
     _write(mail_dir, make_mail(1, X_Gmail_Labels="Abc,Sent,Inbox"))
@@ -203,7 +271,7 @@ def test_infinite_list(page: "playwright_api.Page", mail_dir: Path) -> None:
     page.wait_for_selector(".message")
     page.go_back()
     _wait_rows(page, 120)
-    page.wait_for_function(f"document.querySelector('.section').scrollTop === {top}")
+    page.wait_for_function(f"() => document.querySelector('.section').scrollTop === {top}")
 
 
 def test_conversation(page: "playwright_api.Page", mail_dir: Path) -> None:

@@ -2,8 +2,9 @@
 
    hashchange ─► router ─► render(route)
                              ├─ save scroll of previous route
+                             ├─ list to list ─► view.show(route), page stays
                              ├─ abort previous view (polls, requests)
-                             ├─ view(app, route, { signal, reload, backTo })
+                             ├─ else: view(app, route, { signal, reload, backTo })
                              │     └─ no index ─► progress view ─► render again
                              └─ view content ready → restore scroll
 */
@@ -26,48 +27,73 @@ const VIEWS = Object.freeze({
 });
 
 let controller = null;
-let current = null;
+let current = null; // Route asked for.
+let shown = null; // Route whose content is in the page.
+let listView = null; // Set while a list is in the page.
 let lastList = new Route(RoutePath.ALL);
 
 async function render(route) {
-  if (current) {
-    saveScroll(current, app);
+  if (shown) {
+    saveScroll(shown, app);
   }
+  shown = null;
   current = route;
 
   if (route.path !== RoutePath.THREAD) {
     lastList = route;
+
+    if (listView) {
+      await listView.show(route);
+      finish(route);
+      return;
+    }
   }
 
   controller?.abort();
   controller = new AbortController();
   const { signal } = controller;
-  const context = { signal, reload: () => render(route), backTo: lastList };
+  const context = { signal, reload, backTo: lastList };
 
+  listView = null;
   clear(app);
 
   try {
-    await show(route, context);
+    const view = await show(route, context);
+    if (signal.aborted) return;
+
+    listView = view ?? null;
+    finish(route);
   } catch (error) {
     // Aborted: another view owns the page now.
     if (signal.aborted) return;
 
     clear(app);
-    app.append(errorBox(error.message, context.reload));
-    return;
-  }
-
-  if (!signal.aborted) {
-    restoreScroll(route, app);
+    app.append(errorBox(error.message, reload));
   }
 }
 
+function finish(route) {
+  // Another route was asked for meanwhile.
+  if (route !== current) return;
+
+  shown = route;
+  restoreScroll(route, app);
+}
+
+// Everything again, e.g. after an import.
+function reload() {
+  listView = null;
+  return render(current);
+}
+
+// Returns what the view returns: { show } for lists.
 async function show(route, context) {
   try {
-    await VIEWS[route.path](app, route, context);
+    return await VIEWS[route.path](app, route, context);
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== HTTP_CONFLICT) throw error;
     await renderProgress(app, context);
+    return null;
   }
 }
 
