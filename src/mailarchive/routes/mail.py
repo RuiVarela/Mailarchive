@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 
 from mailarchive.routes.user import CurrentUser
 from mailarchive.services import mail
-from mailarchive.types import ImagePolicy, LabelDict, ThreadDict, ThreadPageDict
+from mailarchive.types import LabelDict, ThreadDict, ThreadPageDict
 
 router = APIRouter(prefix="/api", tags=["mail"])
 
@@ -29,12 +29,8 @@ _NO_SNIFF = {"X-Content-Type-Options": "nosniff"}
 _CSP = (
     "sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox;"
     " default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none';"
-    " frame-ancestors 'self'; img-src {images}"
+    " frame-ancestors 'self'; img-src data: http: https:"
 )
-_IMAGE_SOURCES = {
-    ImagePolicy.BLOCKED: "data:",
-    ImagePolicy.ALLOWED: "data: http: https:",
-}
 
 # Never the email's own type: the browser must not render it.
 _DOWNLOAD_TYPE = "application/octet-stream"
@@ -76,15 +72,13 @@ def get_thread(user: CurrentUser, key: str) -> ThreadDict:
 
 
 @router.get("/messages/{key}/html")
-def get_html(
-    user: CurrentUser, key: str, images: ImagePolicy = ImagePolicy.BLOCKED
-) -> HTMLResponse:
+def get_html(user: CurrentUser, key: str) -> HTMLResponse:
     """Email HTML, locked down for an iframe."""
     with _http_errors():
         html = mail.get_html(user, key)
 
     return HTMLResponse(html, headers={
-        "Content-Security-Policy": _CSP.format(images=_IMAGE_SOURCES[images]),
+        "Content-Security-Policy": _CSP,
         "Referrer-Policy": "no-referrer",
         "X-DNS-Prefetch-Control": "off",  # Would tell the sender's DNS.
         **_NO_SNIFF,

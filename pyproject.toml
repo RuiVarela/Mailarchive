@@ -19,6 +19,7 @@ dev = [
     "pytest-cov>=4.1.0",
     "httpx2>=2.13.0",  # Starlette TestClient backend.
     "mypy>=1.7.0",
+    "playwright>=1.40.0",  # Uses installed Chrome (channel="chrome").
 ]
 
 [tool.setuptools]
@@ -28,7 +29,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-mailarchive = ["py.typed"]
+mailarchive = ["static/**/*", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

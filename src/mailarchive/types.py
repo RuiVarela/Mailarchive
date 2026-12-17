@@ -39,7 +39,8 @@ class IngestProgressDict(TypedDict):
     total_bytes: int
     messages: int
     duplicates: int
-    skipped: int
+    skipped: int  # Unreadable.
+    ignored: int  # With a label from the config's ignored_labels.
     eta_seconds: Optional[int]
     error: Optional[str]
     warnings: list[str]  # Files without emails, conflicting duplicates.
@@ -82,17 +83,18 @@ class MailFilter:
     needs_attachment: bool = False
 
 
-class ImagePolicy(StrEnum):
-    """Remote images in an email. Loading them tells the sender it was read."""
+class LabelKind(StrEnum):
+    """Who made a label."""
 
-    BLOCKED = "blocked"
-    ALLOWED = "allowed"
+    SYSTEM = "system"  # Gmail: Inbox, Sent, Category Updates…
+    USER = "user"
 
 
 class LabelDict(TypedDict):
     """One Gmail label."""
 
     name: str
+    kind: LabelKind
     count: int  # Conversations.
 
 

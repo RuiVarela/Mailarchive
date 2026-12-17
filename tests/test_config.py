@@ -55,6 +55,13 @@ def test_unknown_key_fails(default_settings: Settings) -> None:
         Config(**{**default_settings, "user_heder": "Remote-User"})
 
 
+def test_ignored_labels(default_settings: Settings) -> None:
+    assert Config(**default_settings).ignored_labels == []
+    assert Config(**default_settings, ignored_labels=["Chat"]).ignored_labels == ["Chat"]
+    with pytest.raises(ValueError, match="ignored_labels"):
+        Config(**{**default_settings, "ignored_labels": "Chat"})
+
+
 def test_load_from_env(
     default_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

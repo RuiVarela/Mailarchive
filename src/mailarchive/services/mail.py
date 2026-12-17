@@ -16,6 +16,7 @@ from mailarchive.storage.index_reader import (
 from mailarchive.storage.index_reader import NoIndexError as NoIndexError
 from mailarchive.types import (
     LabelDict,
+    LabelKind,
     MessageDict,
     ThreadDict,
     ThreadPageDict,
@@ -24,6 +25,14 @@ from mailarchive.types import (
 )
 
 _PAGE_SIZE = 50
+
+# Gmail's own labels, in display order. English only: Takeout uses the
+# account's language, and in others they pass for user labels.
+_SYSTEM_LABELS = (
+    "Inbox", "Starred", "Important", "Sent", "Drafts", "Archived",
+    "Chat", "Opened", "Unread", "Spam", "Trash",
+)
+_CATEGORY_PREFIX = "Category "  # "Category Updates"; after the others.
 
 # "<last_date>_<id>" of the last conversation shown. Bounded: SQLite has 64-bit integers.
 _CURSOR = re.compile(r"(-?[0-9]{1,18})_([0-9]{1,18})")
@@ -41,9 +50,13 @@ class InvalidCursorError(Exception):
 
 
 def list_labels(user: UserContext) -> list[LabelDict]:
-    """Gmail labels, by name."""
+    """Gmail's own labels, then the user's by name."""
     with IndexReader(user.data_dir) as reader:
-        return [{"name": name, "count": count} for name, count in reader.labels()]
+        rows = reader.labels()
+
+    # Stable sort: equal ranks stay sorted by name.
+    rows.sort(key=lambda row: _label_rank(row[0]))
+    return [{"name": name, "kind": _label_kind(name), "count": count} for name, count in rows]
 
 
 def list_threads(
@@ -96,6 +109,18 @@ def get_attachment(user: UserContext, key: str, number: int) -> Attachment:
         raise NotFoundError("Unknown attachment")
 
     return attachments[number]
+
+
+def _label_kind(name: str) -> LabelKind:
+    is_system = name in _SYSTEM_LABELS or name.startswith(_CATEGORY_PREFIX)
+    return LabelKind.SYSTEM if is_system else LabelKind.USER
+
+
+def _label_rank(name: str) -> int:
+    """Inbox 0, Starred 1… then categories, then user labels."""
+    if name in _SYSTEM_LABELS:
+        return _SYSTEM_LABELS.index(name)
+    return len(_SYSTEM_LABELS) + (_label_kind(name) == LabelKind.USER)
 
 
 def _read_mail(user: UserContext, key: str) -> Mail:

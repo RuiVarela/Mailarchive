@@ -5,6 +5,7 @@
 """
 import logging
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, Lock
@@ -54,6 +55,7 @@ class _Job:
         self.duplicates = 0
         self.conflicts = 0  # In the current mbox; also counted as duplicates.
         self.skipped = 0
+        self.ignored = 0
         self.started = 0.0
         self.error: Optional[str] = None
         self.warnings: list[str] = []
@@ -67,6 +69,7 @@ class _Job:
             "messages": self.messages,
             "duplicates": self.duplicates,
             "skipped": self.skipped,
+            "ignored": self.ignored,
             "eta_seconds": self._eta(),
             "error": self.error,
             "warnings": list(self.warnings),
@@ -87,7 +90,8 @@ class _Job:
 class IngestionManager:
     """Starts jobs and reports on them."""
 
-    def __init__(self) -> None:
+    def __init__(self, ignored_labels: Sequence[str] = ()) -> None:
+        self._ignored_labels = ignored_labels
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
         self._jobs: dict[Path, _Job] = {}  # By data folder.
         self._lock = Lock()
@@ -144,8 +148,8 @@ class IngestionManager:
             self._ingest(user, job)
             job.status = IngestStatus.IDLE
             _logger.info(
-                "Ingested %s: %d messages, %d duplicates, %d skipped, %.0f s",
-                user.user, job.messages, job.duplicates, job.skipped,
+                "Ingested %s: %d messages, %d duplicates, %d skipped, %d ignored, %.0f s",
+                user.user, job.messages, job.duplicates, job.skipped, job.ignored,
                 time.monotonic() - job.started,
             )
         except _Cancelled:
@@ -188,7 +192,7 @@ class IngestionManager:
         job.total_bytes = sum(mailbox.size for mailbox in mailboxes)
         job.phase = IngestPhase.READING
 
-        with IndexWriter(user.data_dir) as writer:
+        with IndexWriter(user.data_dir, self._ignored_labels) as writer:
             finished_bytes = 0
 
             for mailbox in mailboxes:
@@ -230,6 +234,10 @@ class IngestionManager:
 
         if result == AddResult.ADDED:
             job.messages += 1
+            return
+
+        if result == AddResult.IGNORED:
+            job.ignored += 1
             return
 
         job.duplicates += 1

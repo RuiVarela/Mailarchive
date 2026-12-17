@@ -2,7 +2,7 @@
 
 Browse and search a Gmail Takeout archive. Self-hosted, read-only.
 
-**Status**: step 4 of 6. Ingestion and the search API work; there is no UI yet.
+**Status**: step 5 of 6. Usable; there is no Docker image yet.
 
 ## Setup
 Requires Python 3.12+.
@@ -19,6 +19,13 @@ cp config.example.json config.json
 ## Run
 ```bash
 python -m mailarchive
+```
+
+Open <http://localhost:8000>. The first visit starts ingestion.
+
+Or use the API:
+
+```bash
 curl http://localhost:8000/api/me              # First call starts ingestion
 curl http://localhost:8000/api/ingest/status   # Progress
 curl -X POST http://localhost:8000/api/ingest  # Re-ingest
@@ -27,7 +34,7 @@ curl "http://localhost:8000/api/threads?q=from:ana+report"  # Search
 
 ## Test
 ```bash
-pytest
+pytest                  # UI tests need Chrome
 mypy --strict src tests
 ```
 
@@ -44,8 +51,11 @@ Read from `$MAILARCHIVE_CONFIG`, else `./config.json`.
 | `default_user` | User when the header is absent |
 | `default_source_dir` | Their mail folder; must exist |
 | `default_data_dir` | Their index folder |
+| `ignored_labels` | Emails with any of these labels are not imported, e.g. `["Spam", "Trash"]`. Full names, any case. All users |
 
 Set the header group (`user_header` and patterns), the `default_*` group, or both. A partial group stops startup.
+
+After changing `ignored_labels`, restart and re-ingest: `curl -X POST http://localhost:8000/api/ingest`.
 
 Behind an auth proxy:
 

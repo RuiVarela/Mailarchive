@@ -80,6 +80,19 @@ class _LenientPolicy(Compat32):
 
 _LENIENT = _LenientPolicy()
 
+
+class _RawPolicy(Compat32):
+    """Keep raw 8-bit bytes in headers. The default turns them into "�"."""
+
+    def header_fetch_parse(self, name: str, value: str) -> str:
+        return value
+
+
+_RAW = _RawPolicy()
+
+# Where a file name may be, best first.
+_NAME_PARAMS = {"content-disposition": "filename", "content-type": "name"}
+
 # Raw headers: lowercase name → values, in order.
 _Headers = dict[str, list[str]]
 
@@ -289,7 +302,7 @@ def _attachment(part: Message, content_type: str, data: bytes) -> Attachment:
 
 def _file_name(part: Message, content_type: str) -> str:
     """Base name only: "../../x.pdf" → "x.pdf"."""
-    name = _UNSAFE_NAME_CHARS.sub("", decode_text(part.get_filename() or ""))
+    name = _UNSAFE_NAME_CHARS.sub("", _declared_name(part))
     name = _PATH_SEPARATORS.split(name)[-1].strip()
 
     if name.strip("."):
@@ -297,6 +310,26 @@ def _file_name(part: Message, content_type: str) -> str:
 
     extension = ".eml" if content_type == _EMBEDDED_MAIL else mimetypes.guess_extension(content_type)
     return f"{_ATTACHMENT}{extension or '.bin'}"
+
+
+def _declared_name(part: Message) -> str:
+    """Name from the headers. Some senders write "março.pdf" unencoded."""
+    headers = Message(policy=_RAW)
+    for header, content in part.raw_items():
+        if header.lower() in _NAME_PARAMS:
+            headers.set_raw(header, content)
+
+    for header, param in _NAME_PARAMS.items():
+        value = headers.get_param(param, header=header)
+
+        # filename*=utf-8''mar%C3%A7o.pdf: one character per byte.
+        if isinstance(value, tuple):
+            charset, _, text = value
+            return decode_bytes(text.encode("latin-1", "surrogateescape"), charset)
+        if value:
+            return decode_text(value)
+
+    return ""
 
 
 def _mark_inline(item: Attachment, html: Optional[str]) -> Attachment:

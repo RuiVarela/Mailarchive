@@ -7,6 +7,7 @@ import hashlib
 import os
 import sqlite3
 import zlib
+from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
@@ -34,13 +35,16 @@ class AddResult(StrEnum):
 
     ADDED = "added"
     DUPLICATE = "duplicate"
+    IGNORED = "ignored"  # Has an ignored label.
     CONFLICT = "conflict"  # Dropped as a duplicate, but the content differs.
 
 
 class IndexWriter:
     """Use as a context manager, on one thread. Nothing is visible before finish()."""
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, ignored_labels: Sequence[str] = ()) -> None:
+        self._ignored_labels = frozenset(name.casefold() for name in ignored_labels)
+        self._ignored_keys: set[str] = set()
         self._path = schema.index_path(data_dir)
         self._temp = self._path.with_name(self._path.name + _TEMP_SUFFIX)
 
@@ -74,6 +78,9 @@ class IndexWriter:
             raise BadMailError(str(e)) from e
 
         key = _hash(mail.message_id.encode() if mail.message_id else data)
+        if self._is_ignored(mail, key):
+            return AddResult.IGNORED
+
         sender = _people(mail.senders)
         recipients = _people(mail.recipients)
         files = [item.name for item in mail.attachments if not item.is_inline]
@@ -130,6 +137,13 @@ class IndexWriter:
         self._db.execute("PRAGMA synchronous = OFF")
         self._db.executescript(schema.CREATE_TABLES)
         self._db.execute("BEGIN")
+
+    def _is_ignored(self, mail: Mail, key: str) -> bool:
+        """Remembers the email: an older copy may lack the label, e.g. before "Trash"."""
+        if any(name.casefold() in self._ignored_labels for name in mail.labels):
+            self._ignored_keys.add(key)
+
+        return key in self._ignored_keys
 
     def _is_stored(self, key: str, data: bytes) -> bool:
         """True if the email kept under this key has the same content."""

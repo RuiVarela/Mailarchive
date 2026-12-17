@@ -124,6 +124,22 @@ def test_unsafe_file_name(name: str, expected: str) -> None:
     assert parse_mail(raw).attachments[0].name == expected
 
 
+@pytest.mark.parametrize("charset", ["utf-8", "latin-1"])
+@pytest.mark.parametrize(
+    "header",
+    ['Content-Type: application/pdf; name="conta março.pdf"',
+     'Content-Type: application/pdf\nContent-Disposition: attachment; filename="conta março.pdf"'],
+)
+def test_raw_8bit_file_name(header: str, charset: str) -> None:
+    raw = f"{header}\n\nx".encode(charset)
+    assert parse_mail(raw).attachments[0].name == "conta março.pdf"
+
+
+def test_file_name_mixing_encodings() -> None:
+    raw = _mail("Content-Type: application/pdf; name*=utf-8''mar%C3%A7o-março.pdf")
+    assert parse_mail(raw).attachments[0].name == "março-março.pdf"
+
+
 def test_date_fallbacks() -> None:
     received = "Received: by x; Mon, 01 Jan 2024 10:00:00 +0000"
     assert parse_mail(_mail(f"Date: garbage\n{received}")).date == _JAN_1

@@ -3,5 +3,6 @@
   "port": 8000,
   "default_user": "me",
   "default_source_dir": "working_folder/source/me",
-  "default_data_dir": "working_folder/data/me"
+  "default_data_dir": "working_folder/data/me",
+  "ignored_labels": []
 }

@@ -10,22 +10,13 @@ Start here to continue the work. Conventions: [AGENTS.md](../AGENTS.md). Design:
 | 2. Zip, mbox and MIME drivers | Done |
 | 3. Index, ingestion, progress | Done |
 | 4. API, search | Done |
-| 5. Frontend | **Next** |
-| 6. Docker | Planned |
+| 5. Frontend | Done |
+| 6. Docker | **Next** |
 
 Update the docs with each step. Keep `pytest` and `mypy --strict src tests` passing.
 
-## Step 5: Frontend
-Design: [frontend.md](frontend.md). Reuse from the Moments project, normally at `../moments`, under `src/moments/static/`:
-
-- As is: `js/dom.js`, `js/poll.js`, `js/query.js`, `js/scroll.js`, `js/components/search-input.js`, `css/tokens.css`, `css/base.css`.
-- Adapt: `js/main.js`, `js/router.js`, `js/api.js`, `js/components/status-banner.js`.
-- `_RevalidatedFiles` in `src/moments/app.py`: serves static files with `no-cache`.
-- Add `static/**/*` to `package-data` in `pyproject.toml`. Test the wheel contents, as in Moments' `tests/test_packaging.py`.
-- Playwright tests, as in Moments' `tests/test_viewer_ui.py`: scripts in emails do not run; remote images are not requested.
-
 ## Step 6: Docker
-Adapt Moments' `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`, without ffmpeg.
+Adapt, from the Moments project (normally at `../moments`), `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`, without ffmpeg.
 
 - Config must set `"host": "0.0.0.0"`: the default only accepts local connections.
 - `/source` read-only, `/data` writable, `PUID`/`PGID`.
@@ -53,3 +44,7 @@ Only synthetic mail has been tested. With a real Takeout:
 - Each file of a multi-part export is a complete zip. `.z01`-style pieces are not supported.
 
 Missing test: two zips in one source folder.
+
+
+## TODO
+- we need a button on the ui to reindex

@@ -8,7 +8,7 @@
 from pathlib import Path
 
 # Bump on any change to tables or their content: old indexes get rebuilt.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _INDEX_FILE = "index.db"
 

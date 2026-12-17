@@ -37,6 +37,8 @@ class Config(BaseModel):
     default_source_dir: Optional[Path] = None
     default_data_dir: Optional[Path] = None
 
+    ignored_labels: list[str] = Field(default=[], description="Emails with any of these are not imported")
+
     @model_validator(mode="after")
     def check_groups(self) -> Self:
         """Each group is all or nothing."""

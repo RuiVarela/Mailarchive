@@ -1,0 +1,327 @@
+"""Frontend in real Chrome, on a live server. Skipped without Playwright or Chrome."""
+import socket
+import threading
+import time
+from collections.abc import Generator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+import uvicorn
+
+from mailarchive.app import create_app
+from mailarchive.config import Config
+from mailarchive.services.search import _Operator
+from mailarchive.storage import source
+from tests.conftest import DEFAULT_USER, make_mail, make_mbox
+
+# Static import for mypy; runtime skips when Playwright is absent.
+if TYPE_CHECKING:
+    import playwright.sync_api as playwright_api
+else:
+    playwright_api = pytest.importorskip("playwright.sync_api")
+
+_HOST = "127.0.0.1"
+_START_SECONDS = 10.0
+_POLL_SECONDS = 0.02
+_TIMEOUT_MS = 5000
+_SETTLE_MS = 500  # Time for an unwanted request to show up.
+
+_PHONE: "playwright_api.ViewportSize" = {"width": 390, "height": 800}
+_SPY = "http://spy.test/"
+_ROW = ".thread-row"
+_FRAME = ".message-frame"
+
+
+@pytest.fixture
+def mail_dir(source_root: Path) -> Path:
+    """Source folder of the default user."""
+    return source_root / DEFAULT_USER
+
+
+@pytest.fixture
+def base_url(default_settings: dict[str, Any]) -> Generator[str, None, None]:
+    """Serve the app in a background thread."""
+    with socket.socket() as s:
+        s.bind((_HOST, 0))
+        port = s.getsockname()[1]
+
+    app = create_app(Config(**default_settings))
+    server = uvicorn.Server(uvicorn.Config(app, host=_HOST, port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    deadline = time.monotonic() + _START_SECONDS
+    while not server.started:
+        assert time.monotonic() < deadline, "Server did not start"
+        time.sleep(_POLL_SECONDS)
+
+    yield f"http://{_HOST}:{port}"
+
+    server.should_exit = True
+    thread.join()
+
+
+@pytest.fixture
+def page(base_url: str) -> Generator["playwright_api.Page", None, None]:
+    """Blank page. Any uncaught script error fails the test."""
+    with playwright_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="chrome")
+        except playwright_api.Error:
+            pytest.skip("Chrome not installed")
+
+        result = browser.new_page(base_url=base_url)
+        result.set_default_timeout(_TIMEOUT_MS)
+        errors: list[str] = []
+        result.on("pageerror", lambda error: errors.append(str(error)))
+
+        yield result
+        browser.close()
+        assert errors == []
+
+
+def _write(mail_dir: Path, *mails: bytes, name: str = "a.mbox") -> None:
+    (mail_dir / name).write_bytes(make_mbox(*mails))
+
+
+def _html(body: str, number: int = 1) -> bytes:
+    return make_mail(number, body, Content_Type="text/html")
+
+
+def _open_first(page: "playwright_api.Page") -> None:
+    page.goto("/")
+    page.click(_ROW)
+    page.wait_for_selector(".message")
+
+
+def _wait_rows(page: "playwright_api.Page", count: int) -> None:
+    playwright_api.expect(page.locator(_ROW)).to_have_count(count, timeout=_TIMEOUT_MS)
+
+
+def test_first_visit_imports(
+    page: "playwright_api.Page", mail_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Progress page, then the list, without any action."""
+    release = threading.Event()
+    real = source.read_messages
+
+    def slow(mailbox: Any) -> Any:
+        release.wait(_START_SECONDS)
+        yield from real(mailbox)
+
+    monkeypatch.setattr(source, "read_messages", slow)
+    _write(mail_dir, make_mail(1), make_mail(2))
+    page.goto("/")
+    page.wait_for_selector("text=Reading mail… 0%")
+
+    release.set()
+    _wait_rows(page, 2)
+
+
+def test_failed_import_can_be_retried(page: "playwright_api.Page", mail_dir: Path) -> None:
+    (mail_dir / "old.tgz").write_bytes(b"")
+    page.goto("/")
+    page.wait_for_selector("text=No .zip or .mbox files found")
+    assert "old.tgz" in (page.text_content(".status-warnings") or "")
+
+    _write(mail_dir, make_mail(1))
+    page.click("text=Retry")
+    _wait_rows(page, 1)
+
+
+def test_search_survives_back(page: "playwright_api.Page", mail_dir: Path) -> None:
+    _write(mail_dir, make_mail(1, "needle"), make_mail(2), make_mail(3))
+    page.goto("/")
+    _wait_rows(page, 3)
+
+    page.fill(".search-input-field", "needle")
+    _wait_rows(page, 1)
+    page.click(_ROW)
+    page.wait_for_selector("text=needle")
+
+    page.click(".toolbar-back")
+    _wait_rows(page, 1)
+    assert page.input_value(".search-input-field") == "needle"
+
+    page.click(".search-input-clear")
+    _wait_rows(page, 3)
+
+
+def test_search_help(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Lists every operator; Escape closes it."""
+    _write(mail_dir, make_mail(1))
+    page.goto("/")
+    _wait_rows(page, 1)
+    panel = page.locator(".search-help")
+    assert panel.is_hidden()
+
+    page.click(".search-help-button")
+    playwright_api.expect(panel).to_be_visible()
+    text = panel.text_content() or ""
+    assert [operator for operator in _Operator if f"{operator}:" not in text] == []
+
+    page.keyboard.press("Escape")
+    playwright_api.expect(panel).to_be_hidden()
+
+
+def test_labels(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Also one with characters special in URLs."""
+    _write(mail_dir, make_mail(1, X_Gmail_Labels="Work/50% #1"), make_mail(2))
+    page.goto("/")
+    page.click("text=Work/50% #1")
+    _wait_rows(page, 1)
+    assert "Work/50% #1" in (page.text_content(".label-link[aria-current]") or "")
+
+    page.reload()
+    _wait_rows(page, 1)
+
+
+def test_sidebar_groups(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Gmail's sections above the "Labels" title, the user's below."""
+    _write(mail_dir, make_mail(1, X_Gmail_Labels="Abc,Sent,Inbox"))
+    page.goto("/")
+    _wait_rows(page, 1)
+
+    names = page.locator(".label-link > span:first-child, .labels-title").all_text_contents()
+    assert names == ["All mail", "Inbox", "Sent", "Labels", "Abc"]
+
+
+def test_infinite_list(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Scrolling loads everything once; "back" returns to the same place."""
+    _write(mail_dir, *(make_mail(n) for n in range(120)))
+    page.goto("/")
+    page.wait_for_selector(_ROW)
+
+    for _ in range(3):
+        page.evaluate("document.querySelector('.section').scrollTop = 1e6")
+        page.wait_for_timeout(_SETTLE_MS)
+    _wait_rows(page, 120)
+
+    top = page.evaluate("document.querySelector('.section').scrollTop")
+    page.locator(_ROW).last.click()
+    page.wait_for_selector(".message")
+    page.go_back()
+    _wait_rows(page, 120)
+    page.wait_for_function(f"document.querySelector('.section').scrollTop === {top}")
+
+
+def test_conversation(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Last email open, others on click. Markup in text mail stays text."""
+    evil = "<img src=x onerror=alert(1)>"
+    _write(
+        mail_dir,
+        make_mail(1, "first body", X_GM_THRID="7", Subject=evil, Date="01 Jan 2024 10:00:00 +0000"),
+        make_mail(2, f"see https://x.com/a. {evil}", X_GM_THRID="7", Date="02 Jan 2024 10:00:00 +0000"),
+    )
+    _open_first(page)
+
+    assert page.text_content(".toolbar-title") == evil
+    assert evil in (page.text_content(".message-text") or "")
+    assert page.get_attribute(".message-text a", "href") == "https://x.com/a"
+    assert page.locator(".message-text").count() == 1
+
+    page.locator(".message-header").first.click()
+    assert "first body" in (page.locator(".message-text").first.text_content() or "")
+
+
+def test_email_scripts_do_not_run(page: "playwright_api.Page", mail_dir: Path) -> None:
+    _write(mail_dir, _html(
+        "<p id=p>hi</p><script>document.getElementById('p').textContent = 'ran'</script>"
+        "<img src=x onerror=\"document.getElementById('p').textContent = 'ran'\">"
+    ))
+    _open_first(page)
+    page.wait_for_timeout(_SETTLE_MS)
+    assert page.frame_locator(_FRAME).locator("#p").text_content() == "hi"
+
+
+def test_only_remote_images_load(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Not style sheets or frames."""
+    requests: list[str] = []
+
+    def answer(route: "playwright_api.Route") -> None:
+        requests.append(route.request.url)
+        route.fulfill(body="<svg xmlns='http://www.w3.org/2000/svg'/>", content_type="image/svg+xml")
+
+    page.route(f"{_SPY}**", answer)
+    _write(mail_dir, _html(
+        f'<img src="{_SPY}img"><p style="background: url({_SPY}css)">x</p>'
+        f'<link rel="stylesheet" href="{_SPY}sheet"><iframe src="{_SPY}frame"></iframe>'
+    ))
+    _open_first(page)
+    page.wait_for_timeout(_SETTLE_MS)
+    assert sorted(requests) == [f"{_SPY}css", f"{_SPY}img"]
+
+
+def test_email_has_no_inner_scroll(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Iframe as tall as its content, also after a resize."""
+    _write(mail_dir, _html("<p>" + "word " * 3000 + "</p>"))
+    _open_first(page)
+
+    fits = f"""() => {{
+        const frame = document.querySelector('{_FRAME}');
+        const height = frame.contentDocument.documentElement.scrollHeight;
+        return height > 500 && Math.abs(frame.clientHeight - height) < 2;
+    }}"""
+    page.wait_for_function(fits)
+    page.set_viewport_size(_PHONE)
+    page.wait_for_function(fits)
+
+
+def test_links_open_a_new_tab(page: "playwright_api.Page", mail_dir: Path) -> None:
+    page.context.route(f"{_SPY}**", lambda route: route.fulfill(body="ok"))
+    _write(mail_dir, _html(f'<a href="{_SPY}page">link</a>'))
+    _open_first(page)
+
+    with page.expect_popup() as popup:
+        page.frame_locator(_FRAME).locator("a").click()
+    popup.value.wait_for_load_state()
+    assert popup.value.url == f"{_SPY}page"
+    assert popup.value.evaluate("document.referrer") == ""
+
+
+def test_attachment_download(page: "playwright_api.Page", mail_dir: Path) -> None:
+    _write(mail_dir, make_mail(1, "data", Content_Type='application/pdf; name="=?utf-8?Q?mar=C3=A7o?=.pdf"'))
+    _open_first(page)
+
+    with page.expect_download() as download:
+        page.click(".attachment")
+    assert download.value.suggested_filename == "março.pdf"
+    assert Path(download.value.path()).read_bytes() == b"data\n"
+
+
+def test_new_files_offer_update(page: "playwright_api.Page", mail_dir: Path) -> None:
+    _write(mail_dir, make_mail(1))
+    page.goto("/")
+    _wait_rows(page, 1)
+
+    _write(mail_dir, make_mail(2), name="b.mbox")
+    page.reload()
+    page.click("text=Update")
+    _wait_rows(page, 2)
+    assert page.locator(".status-banner").is_hidden()
+
+
+def test_warnings_stay_dismissed(page: "playwright_api.Page", mail_dir: Path) -> None:
+    _write(mail_dir, make_mail(1))
+    (mail_dir / "old.tgz").write_bytes(b"")
+    page.goto("/")
+    page.click("text=Dismiss")
+
+    page.reload()
+    _wait_rows(page, 1)
+    page.wait_for_timeout(_SETTLE_MS)
+    assert page.locator(".status-banner").is_hidden()
+
+
+def test_phone_labels(page: "playwright_api.Page", mail_dir: Path) -> None:
+    _write(mail_dir, make_mail(1, X_Gmail_Labels="Work"))
+    page.set_viewport_size(_PHONE)
+    page.goto("/")
+    _wait_rows(page, 1)
+    assert page.locator(".labels").is_hidden()
+
+    page.click(".labels-toggle")
+    page.click("text=Work")
+    playwright_api.expect(page.locator(".labels")).to_be_hidden()
+    _wait_rows(page, 1)

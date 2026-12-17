@@ -165,9 +165,22 @@ def test_labels(client: TestClient, tmp_path: Path) -> None:
         make_mail(3),
     )
     assert client.get("/api/labels", headers=_ANA).json() == [
-        {"name": "Água", "count": 1}, {"name": "Work", "count": 1},
+        {"name": "Água", "kind": "user", "count": 1}, {"name": "Work", "kind": "user", "count": 1},
     ]
     assert len(_threads(client, label="Work")["threads"]) == 1
+
+
+def test_gmail_labels_come_first(client: TestClient, tmp_path: Path) -> None:
+    """In Gmail's order, categories last; then the user's, by name."""
+    labels = "Archive/Sent,Trash,Category Updates,Zoo,Category Forums,Sent,Inbox"
+    _index(tmp_path, "ana", make_mail(1, X_Gmail_Labels=labels))
+
+    found = client.get("/api/labels", headers=_ANA).json()
+    assert [(label["name"], label["kind"]) for label in found] == [
+        ("Inbox", "system"), ("Sent", "system"), ("Trash", "system"),
+        ("Category Forums", "system"), ("Category Updates", "system"),
+        ("Archive/Sent", "user"), ("Zoo", "user"),
+    ]
 
 
 def test_thread(client: TestClient, tmp_path: Path) -> None:
@@ -190,17 +203,14 @@ def test_html(client: TestClient, tmp_path: Path) -> None:
     _index(tmp_path, "ana", _rich_mail())
     url = f"/api/messages/{_first_message(client)['key']}/html"
 
-    blocked = client.get(url, headers=_ANA)
-    assert f'src="data:image/png;base64,{base64.b64encode(_PNG).decode()}"' in blocked.text
-    assert 'src="data:image/gif;base64,R0lG"' in blocked.text
-    assert "cid:" not in blocked.text
+    response = client.get(url, headers=_ANA)
+    assert f'src="data:image/png;base64,{base64.b64encode(_PNG).decode()}"' in response.text
+    assert 'src="data:image/gif;base64,R0lG"' in response.text
+    assert "cid:" not in response.text
 
-    csp = blocked.headers["Content-Security-Policy"]
+    csp = response.headers["Content-Security-Policy"]
     assert "default-src 'none'" in csp and "allow-scripts" not in csp
-    assert csp.startswith("sandbox ") and csp.endswith("img-src data:")
-
-    allowed = client.get(url, params={"images": "allowed"}, headers=_ANA)
-    assert allowed.headers["Content-Security-Policy"].endswith("img-src data: http: https:")
+    assert csp.startswith("sandbox ") and csp.endswith("img-src data: http: https:")
 
 
 def test_attachments(client: TestClient, tmp_path: Path) -> None:

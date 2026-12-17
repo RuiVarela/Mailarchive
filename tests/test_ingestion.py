@@ -94,6 +94,39 @@ def test_tables(manager: IngestionManager, user: UserContext) -> None:
     assert zlib.decompress(data) == mail
 
 
+def test_ignored_labels(user: UserContext) -> None:
+    """One listed label is enough to leave an email out. Case does not matter."""
+    _write(
+        user, "a.mbox",
+        make_mail(1, X_Gmail_Labels="Trash,Work"), make_mail(2, X_Gmail_Labels="Work"),
+        make_mail(3, X_Gmail_Labels="Trash/Old"), make_mail(4),
+    )
+    manager = IngestionManager(ignored_labels=["trash"])
+    status = _ingest(manager, user)
+    manager.stop()
+
+    assert (status["messages"], status["ignored"], status["skipped"]) == (3, 1, 0)
+    assert _query(user, "SELECT subject FROM messages ORDER BY id") == [
+        ("Mail 2",), ("Mail 3",), ("Mail 4",)
+    ]
+    assert _query(user, "SELECT name FROM labels ORDER BY name") == [("Trash/Old",), ("Work",)]
+    assert _query(user, "SELECT count(*) FROM threads") == [(3,)]
+
+
+def test_ignored_in_newest_file_wins(user: UserContext) -> None:
+    """Trashed since the old Takeout: the old copy must not bring it back."""
+    old = _write(user, "old.mbox", make_mail(1, X_Gmail_Labels="Inbox"), make_mail(2))
+    os.utime(old, (1, 1))
+    _write(user, "new.mbox", make_mail(1, X_Gmail_Labels="Trash"))
+
+    manager = IngestionManager(ignored_labels=["Trash"])
+    status = _ingest(manager, user)
+    manager.stop()
+
+    assert (status["messages"], status["ignored"]) == (1, 2)
+    assert _query(user, "SELECT subject FROM messages") == [("Mail 2",)]
+
+
 def test_search_finds_body(manager: IngestionManager, user: UserContext) -> None:
     html = make_mail(2, "<p>Factura <b>anual</b></p>", Content_Type="text/html")
     _write(user, "a.mbox", make_mail(1, "boas férias"), html)

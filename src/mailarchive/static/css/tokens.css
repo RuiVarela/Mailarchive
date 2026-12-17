@@ -1,0 +1,51 @@
+/* Design tokens: light/dark themes via CSS variables. */
+
+:root {
+  color-scheme: light dark;
+
+  --color-bg: #ffffff;
+  --color-fg: #000000;
+  --color-border: #e0e0e0;
+  --color-bg-secondary: #f5f5f5;
+  --color-fg-secondary: #666666;
+  --color-accent: #2563eb;
+  --color-error: #dc2626;
+  --color-error-bg: #fee2e2;
+  --color-on-accent: #ffffff;
+  --color-email-bg: #ffffff; /* Emails assume white, also in dark mode. */
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  --control-height: 2.25rem;
+  --sidebar-width: 15rem;
+  --page-width: 60rem;
+
+  --radius-md: 0.5rem;
+
+  --font-sm: 0.875rem;
+  --font-base: 1rem;
+  --font-lg: 1.125rem;
+  --font-2xl: 1.5rem;
+
+  --transition-fast: 0.2s;
+  --z-dropdown: 100;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #0f172a;
+    --color-fg: #f8fafc;
+    --color-border: #334155;
+    --color-bg-secondary: #1e293b;
+    --color-fg-secondary: #94a3b8;
+    --color-accent: #60a5fa;
+    --color-error: #fca5a5;
+    --color-error-bg: #7f1d1d;
+    --color-on-accent: #0f172a;
+  }
+}

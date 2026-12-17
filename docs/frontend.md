@@ -1,13 +1,24 @@
-# Frontend (planned)
+# Frontend
 
-Vanilla ES modules and CSS. No dependencies, no build step. Nothing is built yet.
+Vanilla ES modules and CSS, in `src/mailarchive/static/`. No dependencies, no build step.
 
 ## Layers
 
 ```
-views ─► components
-  └────► api.js (only caller of fetch)
+main ─► views ─► components
+          └────────┴─► ingest.js ─► api.js (only caller of fetch)
 ```
+
+| File | Role |
+|---|---|
+| `js/main.js` | Show the view for the route; abort the previous one |
+| `js/router.js` | `location.hash` to `Route` |
+| `js/api.js` | Endpoints and URLs |
+| `js/ingest.js` | Start and follow ingestion |
+| `js/list-store.js` | Search and loaded pages, per route |
+| `js/scroll.js` | Scroll position, per route |
+| `js/views/` | `threads`, `thread`, `progress` |
+| `js/components/mail-frame.js` | Email HTML in an iframe |
 
 ## Routes
 
@@ -17,14 +28,24 @@ views ─► components
 | `#/l/<label>` | Conversations with a label |
 | `#/t/<thread>` | One conversation |
 
+Any view shows the progress page instead when the API answers 409 (no index).
+
 ## Views
-- **Threads**: labels sidebar, search, infinite list.
-- **Thread**: older messages collapsed, attachments, "Show images" button.
-- **Progress**: full page on first ingest; a banner above the old index on later ones.
+- **Threads**: sidebar (Gmail's sections, then the user's labels), search, infinite list. "Back" restores search, pages and scroll.
+- **Search help**: the "?" button. Update `components/search-help.js` when operators change.
+- **Thread**: only the last email starts open. Attachments below each email.
+- **Progress**: full page on first ingest. Later ones show a banner above the old index.
+- **Banner**: also offers "Update" when files changed, "Retry" after a failure, and lists warnings until dismissed.
 
 ## Email HTML
-Shown in an iframe with `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`.
+Shown in an iframe with `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`. Keep equal to the CSP in `routes/mail.py`.
 
 - No `allow-scripts`: scripts cannot run.
 - `allow-same-origin` lets the page measure the iframe height.
 - Links open in a new tab, without referrer.
+- Background is always white, also in dark mode: emails assume it.
+
+Elsewhere, mail content is only ever inserted as text. The page's own CSP allows only its own files.
+
+## Tests
+`tests/test_ui.py` drives the installed Chrome through Playwright; skipped if either is missing.

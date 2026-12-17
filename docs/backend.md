@@ -17,7 +17,7 @@ drivers/   zip, mbox, MIME
 | File | Role |
 |---|---|
 | `__main__.py` | Load config, run server |
-| `app.py` | App factory |
+| `app.py` | App factory, serves the [frontend](frontend.md) |
 | `config.py` | Load and validate config |
 | `types.py` | `UserContext`, enums, response shapes |
 | `routes/user.py` | `CurrentUser` dependency, `GET /api/me` |
@@ -79,10 +79,10 @@ Measured on 500 MB of synthetic mail (8,341 messages): 7.5 s from `.mbox`, 8.6 s
 | Endpoint | Purpose | State |
 |---|---|---|
 | `GET /api/me` | `{"user": "ana", "has_index": true, "source_changed": false}` | Done |
-| `GET /api/labels` | Names, conversation counts | Done |
+| `GET /api/labels` | Names, kind (`system` or `user`), conversation counts | Done |
 | `GET /api/threads?q=&label=&cursor=` | Newest first, 50 per page | Done |
 | `GET /api/threads/{key}` | Emails in a conversation, oldest first | Done |
-| `GET /api/messages/{key}/html?images=blocked\|allowed` | HTML for an iframe; 404 if the email has none | Done |
+| `GET /api/messages/{key}/html` | HTML for an iframe; 404 if the email has none | Done |
 | `GET /api/messages/{key}/attachments/{n}` | Download; `n` is the position in the message's `attachments` | Done |
 | `POST /api/ingest` | Start (202) | Done |
 | `GET /api/ingest/status` | Progress | Done |
@@ -121,7 +121,7 @@ One SQLite file per user: `<data_dir>/index.db`. It holds each raw email, compre
 
 - `messages.key`: hash of `Message-ID`, else of the raw email. Used in URLs; stable across ingests. A repeated key is a duplicate and is dropped, with a warning if the content differs (`X-Gmail-Labels` aside).
 - Thread: `X-GM-THRID`, else first reference, else the email itself. Its subject is the oldest email's.
-- Labels: `X-Gmail-Labels`. Gmail localizes them, so none are hard-coded.
+- Labels: `X-Gmail-Labels`. Gmail localizes them: its own (Inbox, Sent…) are recognized in English only, in `services/mail.py`. In other languages they count as user labels.
 - Unknown dates: null in `messages`, 0 in `threads`.
 - Only the first 1,000,000 characters of a body are searchable.
 - `user_version` holds the schema version. Another version, or a damaged file, counts as no index and is rebuilt.
@@ -135,6 +135,7 @@ scan *.zip, *.mbox ─► split ─► parse ─► index.db.tmp ─► optimize
 
 - Always a full rebuild. The rename is atomic: an error or crash keeps the old index.
 - Newest file first: its labels win on duplicates.
+- Emails with a label in `ignored_labels` are left out and counted as `ignored`, also if an older copy lacks the label.
 - Fails if a file is corrupt, or if there are no files or no emails. A partial index never replaces a good one.
 - `warnings`, also logged: `.tgz`/`.gz` files, zips without an mbox, mboxes without emails, conflicting duplicates (one count per mbox). Kept on failure, cleared by the next job.
 - One job at a time; others are `queued`. State is in memory.
@@ -145,7 +146,7 @@ scan *.zip, *.mbox ─► split ─► parse ─► index.db.tmp ─► optimize
 
 ```json
 {"status": "running", "phase": "reading", "done_bytes": 1145766059, "total_bytes": 3000135966,
- "messages": 14389, "duplicates": 0, "skipped": 0, "eta_seconds": 100, "error": null,
+ "messages": 14389, "duplicates": 0, "skipped": 0, "ignored": 0, "eta_seconds": 100, "error": null,
  "warnings": ["photos.zip: no .mbox inside, ignored"]}
 ```
 
@@ -154,9 +155,9 @@ scan *.zip, *.mbox ─► split ─► parse ─► index.db.tmp ─► optimize
 Measured on a 3 GB synthetic mbox in a 2.2 GB zip (38,928 emails): 166 s, 100 MB of memory, 2.3 GB index, status requests under 20 ms.
 
 ## Hostile HTML
-- CSP: no scripts, forms, frames or remote content; inline styles and `data:` images only.
+- CSP: no scripts, forms, frames or remote content, except images; inline styles only.
 - CSP `sandbox` must allow what the iframe's attribute allows: the stricter wins.
 - `<base target="_blank">` opens links in a new tab. No referrer, no DNS prefetch.
-- `images=allowed` adds `http: https:` to `img-src`.
+- Remote images always load: the sender can see that, when, and from which address an email was opened.
 - `cid:` images become `data:` URIs.
 - Attachments: `Content-Disposition: attachment`, `nosniff`, always `application/octet-stream`.
