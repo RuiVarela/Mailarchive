@@ -4,8 +4,6 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  max-width: var(--page-width);
-  margin: 0 auto;
   padding: var(--space-4) var(--space-4) 0;
 }
 
@@ -15,9 +13,8 @@
   overflow-wrap: anywhere;
 }
 
+/* Full width of the center pane. */
 .messages {
-  max-width: var(--page-width);
-  margin: 0 auto;
   padding: var(--space-4);
 }
 

@@ -26,6 +26,7 @@ _START_SECONDS = 10.0
 _POLL_SECONDS = 0.02
 _TIMEOUT_MS = 5000
 _SETTLE_MS = 500  # Time for an unwanted request to show up.
+_MIN_WIDTH_SHARE = 0.9  # Of the center pane, after padding.
 
 _PHONE: "playwright_api.ViewportSize" = {"width": 390, "height": 800}
 _SPY = "http://spy.test/"
@@ -317,6 +318,18 @@ def test_conversation_in_center(page: "playwright_api.Page", mail_dir: Path) -> 
     page.fill(".search-input-field", "needle")
     _wait_rows(page, 1)
     assert page.locator(".message").count() == 0
+
+
+def test_conversation_full_width(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Emails use the center pane's width, whatever the screen."""
+    page.set_viewport_size({"width": 2400, "height": 800})
+    _write(mail_dir, make_mail(1))
+    _open_first(page)
+
+    pane = page.locator(".section").bounding_box()
+    message = page.locator(".message").bounding_box()
+    assert pane and message
+    assert message["width"] > pane["width"] * _MIN_WIDTH_SHARE
 
 
 def test_email_scripts_do_not_run(page: "playwright_api.Page", mail_dir: Path) -> None:
