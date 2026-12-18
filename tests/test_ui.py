@@ -62,23 +62,33 @@ def base_url(default_settings: dict[str, Any]) -> Generator[str, None, None]:
     thread.join()
 
 
-@pytest.fixture
-def page(base_url: str) -> Generator["playwright_api.Page", None, None]:
-    """Blank page. Any uncaught script error fails the test."""
+@pytest.fixture(scope="session")
+def browser() -> Generator["playwright_api.Browser", None, None]:
+    """One Chrome for all tests: launching it is the slow part."""
     with playwright_api.sync_playwright() as p:
         try:
-            browser = p.chromium.launch(channel="chrome")
+            result = p.chromium.launch(channel="chrome")
         except playwright_api.Error:
             pytest.skip("Chrome not installed")
 
-        result = browser.new_page(base_url=base_url)
-        result.set_default_timeout(_TIMEOUT_MS)
-        errors: list[str] = []
-        result.on("pageerror", lambda error: errors.append(str(error)))
-
         yield result
-        browser.close()
-        assert errors == []
+        result.close()
+
+
+@pytest.fixture
+def page(
+    browser: "playwright_api.Browser", base_url: str
+) -> Generator["playwright_api.Page", None, None]:
+    """Blank page, own storage. Any uncaught script error fails the test."""
+    context = browser.new_context(base_url=base_url)
+    result = context.new_page()
+    result.set_default_timeout(_TIMEOUT_MS)
+    errors: list[str] = []
+    result.on("pageerror", lambda error: errors.append(str(error)))
+
+    yield result
+    context.close()
+    assert errors == []
 
 
 def _write(mail_dir: Path, *mails: bytes, name: str = "a.mbox") -> None:
@@ -138,9 +148,9 @@ def test_search_survives_back(page: "playwright_api.Page", mail_dir: Path) -> No
     page.fill(".search-input-field", "needle")
     _wait_rows(page, 1)
     page.click(_ROW)
-    page.wait_for_selector("text=needle")
+    page.wait_for_selector(".message-text >> text=needle")
 
-    page.click(".toolbar-back")
+    page.click(".thread-back")
     _wait_rows(page, 1)
     assert page.input_value(".search-input-field") == "needle"
 
@@ -209,7 +219,7 @@ def test_label_change_keeps_page(page: "playwright_api.Page", mail_dir: Path) ->
     _wait_rows(page, 2)
 
     page.locator(_ROW).first.click()
-    page.click(".toolbar-back")
+    page.click(".thread-back")
     _wait_rows(page, 2)
     assert page.evaluate("document.querySelector('.labels').scrollTop") == top
 
@@ -284,13 +294,29 @@ def test_conversation(page: "playwright_api.Page", mail_dir: Path) -> None:
     )
     _open_first(page)
 
-    assert page.text_content(".toolbar-title") == evil
+    assert page.text_content(".thread-title") == evil
     assert evil in (page.text_content(".message-text") or "")
     assert page.get_attribute(".message-text a", "href") == "https://x.com/a"
     assert page.locator(".message-text").count() == 1
 
     page.locator(".message-header").first.click()
     assert "first body" in (page.locator(".message-text").first.text_content() or "")
+
+
+def test_conversation_in_center(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Toolbar and labels stay, also on a direct link; searching goes back to the list."""
+    _write(mail_dir, make_mail(1, "needle"), make_mail(2))
+    _open_first(page)
+    playwright_api.expect(page.locator(".labels")).to_be_visible()
+    playwright_api.expect(page.locator(".search-input-field")).to_be_visible()
+
+    page.reload()
+    page.wait_for_selector(".message")
+    playwright_api.expect(page.locator(".labels")).to_be_visible()
+
+    page.fill(".search-input-field", "needle")
+    _wait_rows(page, 1)
+    assert page.locator(".message").count() == 0
 
 
 def test_email_scripts_do_not_run(page: "playwright_api.Page", mail_dir: Path) -> None:
@@ -368,6 +394,20 @@ def test_new_files_offer_update(page: "playwright_api.Page", mail_dir: Path) -> 
     page.click("text=Update")
     _wait_rows(page, 2)
     assert page.locator(".status-banner").is_hidden()
+
+
+def test_reindex_from_help(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Rebuilds without changed files; the panel closes."""
+    _write(mail_dir, make_mail(1))
+    page.goto("/")
+    _wait_rows(page, 1)
+
+    # No reload: "Update" is not offered.
+    _write(mail_dir, make_mail(1), make_mail(2))
+    page.click(".search-help-button")
+    page.click(".search-help-reindex")
+    playwright_api.expect(page.locator(".search-help")).to_be_hidden()
+    _wait_rows(page, 2)
 
 
 def test_warnings_stay_dismissed(page: "playwright_api.Page", mail_dir: Path) -> None:

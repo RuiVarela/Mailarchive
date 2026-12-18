@@ -2,7 +2,7 @@
 
    hashchange ─► router ─► render(route)
                              ├─ save scroll of previous route
-                             ├─ list to list ─► view.show(route), page stays
+                             ├─ list view in the page ─► view.show(route), page stays
                              ├─ abort previous view (polls, requests)
                              ├─ else: view(app, route, { signal, reload, backTo })
                              │     └─ no index ─► progress view ─► render again
@@ -15,7 +15,6 @@ import { clear, errorBox } from "./dom.js";
 import { Route, subscribe } from "./router.js";
 import { restoreScroll, saveScroll } from "./scroll.js";
 import { renderProgress } from "./views/progress.js";
-import { renderThread } from "./views/thread.js";
 import { renderThreads } from "./views/threads.js";
 
 const app = document.getElementById("app");
@@ -23,7 +22,7 @@ const app = document.getElementById("app");
 const VIEWS = Object.freeze({
   [RoutePath.ALL]: renderThreads,
   [RoutePath.LABEL]: renderThreads,
-  [RoutePath.THREAD]: renderThread,
+  [RoutePath.THREAD]: renderThreads, // Conversation in the list's center.
 });
 
 let controller = null;
@@ -41,12 +40,12 @@ async function render(route) {
 
   if (route.path !== RoutePath.THREAD) {
     lastList = route;
+  }
 
-    if (listView) {
-      await listView.show(route);
-      finish(route);
-      return;
-    }
+  if (listView) {
+    await listView.show(route);
+    finish(route);
+    return;
   }
 
   controller?.abort();

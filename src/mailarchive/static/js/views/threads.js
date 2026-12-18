@@ -1,15 +1,15 @@
-/* Conversations: labels, search, infinite list.
+/* Conversations: labels, search, infinite list or one conversation.
 
    ┌────────────────────────────┐
    │ toolbar: ☰ search ?        │
    ├────────────────────────────┤
    │ ingestion banner           │
    ├────────┬───────────────────┤
-   │ labels │ rows…             │
+   │ labels │ rows…  or  thread │
    │        │ end ─► visible: next page
    └────────┴───────────────────┘
 
-   Returns { show(route) }: another label changes the rows, not the page.
+   Returns { show(route) }: another label or a conversation changes the center, not the page.
 */
 
 import { getMe, listLabels, listThreads } from "../api.js";
@@ -18,6 +18,7 @@ import { labelList } from "../components/label-list.js";
 import { searchHelp } from "../components/search-help.js";
 import { searchInput } from "../components/search-input.js";
 import { threadRow } from "../components/thread-row.js";
+import { renderThread } from "./thread.js";
 import { HTTP_CONFLICT, MAX_QUERY_CHARS, RoutePath } from "../constants.js";
 import { clear, errorBox, h, icon } from "../dom.js";
 import { getList, saveList } from "../list-store.js";
@@ -29,8 +30,10 @@ const PRELOAD_MARGIN = "600px";
 
 const LabelsState = Object.freeze({ OPEN: "open", CLOSED: "closed" });
 
-export async function renderThreads(app, firstRoute, { signal, reload }) {
-  let route = firstRoute;
+export async function renderThreads(app, firstRoute, { signal, reload, backTo }) {
+  // The list's route; a conversation opened first keeps the list it came from.
+  const isThread = firstRoute.path === RoutePath.THREAD;
+  let route = isThread ? backTo : firstRoute;
   let label = labelOf(route);
   const saved = getList(route);
 
@@ -44,10 +47,13 @@ export async function renderThreads(app, firstRoute, { signal, reload }) {
   const sidebar = labelList(labels);
   const rows = h("div", {});
   const end = h("div", { className: "list-end" });
-  const section = h("main", { className: "section" }, rows, end);
+  const listPane = h("div", {}, rows, end);
+  const reader = h("div", { hidden: true });
+  const section = h("main", { className: "section" }, listPane, reader);
   const layout = h("div", { className: "mail-layout" }, sidebar.el, section);
 
   const search = searchInput({ onChange: scheduleSearch });
+  const ingest = ingestBanner({ me, signal, reload });
   search.input.maxLength = MAX_QUERY_CHARS;
 
   app.append(
@@ -56,9 +62,9 @@ export async function renderThreads(app, firstRoute, { signal, reload }) {
         type: "button", className: "labels-toggle", "aria-label": "Labels", onClick: toggleLabels,
       }, icon("menu")),
       search.el,
-      searchHelp(),
+      searchHelp({ onReindex: ingest.run }),
     ),
-    ingestBanner({ me, signal, reload }),
+    ingest.el,
     layout,
   );
   sidebar.restoreScroll();
@@ -68,9 +74,11 @@ export async function renderThreads(app, firstRoute, { signal, reload }) {
   let timer = null;
   let isLoading = false;
   let requests = new AbortController(); // For the current search only.
+  let reading = new AbortController(); // For the open conversation only.
   signal.addEventListener("abort", () => {
     clearTimeout(timer);
     requests.abort();
+    reading.abort();
     observer.disconnect();
   }, { once: true });
 
@@ -88,13 +96,24 @@ export async function renderThreads(app, firstRoute, { signal, reload }) {
     showRows(list.threads);
   }
 
+  if (isThread) {
+    await openThread(firstRoute);
+  }
+
   return { show };
 
   async function show(next) {
     clearTimeout(timer);
+    layout.dataset.labels = LabelsState.CLOSED;
+
+    if (next.path === RoutePath.THREAD) {
+      await openThread(next);
+      return;
+    }
+
+    closeThread();
     route = next;
     label = labelOf(route);
-    layout.dataset.labels = LabelsState.CLOSED;
 
     const known = getList(route);
     showRoute(known.query);
@@ -126,6 +145,37 @@ export async function renderThreads(app, firstRoute, { signal, reload }) {
     return requests.signal;
   }
 
+  // Replaces the rows; the list stays loaded for "back".
+  async function openThread(thread) {
+    reading.abort();
+    reading = new AbortController();
+    const current = reading.signal;
+
+    listPane.hidden = true;
+    reader.hidden = false;
+    clear(reader);
+    section.scrollTop = 0;
+
+    try {
+      await renderThread(reader, thread.id, { signal: current, backTo: route });
+    } catch (error) {
+      if (current.aborted) return;
+
+      if (error.status === HTTP_CONFLICT) {
+        reload();
+        return;
+      }
+      reader.replaceChildren(errorBox(error.message, () => openThread(thread)));
+    }
+  }
+
+  function closeThread() {
+    reading.abort();
+    clear(reader);
+    reader.hidden = true;
+    listPane.hidden = false;
+  }
+
   function toggleLabels() {
     const isOpen = layout.dataset.labels === LabelsState.OPEN;
     layout.dataset.labels = isOpen ? LabelsState.CLOSED : LabelsState.OPEN;
@@ -137,6 +187,13 @@ export async function renderThreads(app, firstRoute, { signal, reload }) {
   }
 
   async function runSearch(query) {
+    // Reading: search in the list it came from, e.g. Gmail.
+    if (!reader.hidden) {
+      saveList(route, { query, threads: null, cursor: null });
+      location.hash = route;
+      return;
+    }
+
     const current = startRequests();
 
     // The old rows stay meanwhile: do not load more of them.

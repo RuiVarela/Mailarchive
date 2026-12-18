@@ -2,6 +2,8 @@
 
    new files ─► "Update" ─► progress ─► reload
                                └─ error ─► "Retry"
+
+   Returns { el, run() }: run starts an ingestion, e.g. a reindex.
 */
 
 import { IngestStatus } from "../constants.js";
@@ -57,5 +59,5 @@ export function ingestBanner({ me, signal, reload }) {
   }
 
   watch();
-  return banner.el;
+  return { el: banner.el, run };
 }

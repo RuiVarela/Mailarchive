@@ -1,5 +1,20 @@
 /* One conversation. */
 
+.thread-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.thread-title {
+  min-width: 0;
+  font-size: var(--font-lg);
+  overflow-wrap: anywhere;
+}
+
 .messages {
   max-width: var(--page-width);
   margin: 0 auto;

@@ -1,4 +1,4 @@
-/* "?" button and the panel it opens: how to search.
+/* "?" button and the panel it opens: how to search, and reindex.
 
    Native popover: Escape or a click outside closes it.
 */
@@ -28,7 +28,8 @@ const NOTES = [
   "Case and accents are ignored: “ferias” finds “Férias”.",
 ];
 
-export function searchHelp() {
+// onReindex: rebuilds the index from the mail files.
+export function searchHelp({ onReindex }) {
   const button = h("button", {
     type: "button",
     className: "search-help-button",
@@ -49,10 +50,19 @@ export function searchHelp() {
       h("dd", {}, meaning),
     ])),
     h("ul", { className: "search-help-notes" }, NOTES.map((note) => h("li", {}, note))),
-    h("button", {
-      type: "button", popovertarget: PANEL_ID, popovertargetaction: "hide",
-    }, "Close"),
+    h("div", { className: "search-help-actions" },
+      h("button", {
+        type: "button", popovertarget: PANEL_ID, popovertargetaction: "hide",
+      }, "Close"),
+      h("button", { type: "button", className: "search-help-reindex", onClick: reindex }, "Reindex"),
+    ),
   );
+
+  // Close first: progress shows in the banner.
+  function reindex() {
+    panel.hidePopover();
+    onReindex();
+  }
 
   return [button, panel];
 }
