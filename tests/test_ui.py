@@ -332,6 +332,18 @@ def test_conversation_full_width(page: "playwright_api.Page", mail_dir: Path) ->
     assert message["width"] > pane["width"] * _MIN_WIDTH_SHARE
 
 
+def test_email_default_font(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Sans-serif, not the browser's Times; the email's own font wins."""
+    _write(mail_dir, _html("<p id=a>plain</p><p id=b style='font-family: serif'>own</p>"))
+    _open_first(page)
+    frame = page.frame_locator(_FRAME)
+
+    font = frame.locator("#a").evaluate("el => getComputedStyle(el).fontFamily")
+    assert "sans-serif" in font
+    own = frame.locator("#b").evaluate("el => getComputedStyle(el).fontFamily")
+    assert own == "serif"
+
+
 def test_email_scripts_do_not_run(page: "playwright_api.Page", mail_dir: Path) -> None:
     _write(mail_dir, _html(
         "<p id=p>hi</p><script>document.getElementById('p').textContent = 'ran'</script>"

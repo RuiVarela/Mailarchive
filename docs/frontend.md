@@ -44,6 +44,7 @@ Shown in an iframe with `sandbox="allow-same-origin allow-popups allow-popups-to
 - `allow-same-origin` lets the page measure the iframe height.
 - Links open in a new tab, without referrer.
 - Background is always white, also in dark mode: emails assume it.
+- The server adds a default sans-serif font; the email's own styles override it.
 
 Elsewhere, mail content is only ever inserted as text. The page's own CSP allows only its own files.
 

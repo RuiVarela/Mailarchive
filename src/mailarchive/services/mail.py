@@ -37,8 +37,14 @@ _CATEGORY_PREFIX = "Category "  # "Category Updates"; after the others.
 # "<last_date>_<id>" of the last conversation shown. Bounded: SQLite has 64-bit integers.
 _CURSOR = re.compile(r"(-?[0-9]{1,18})_([0-9]{1,18})")
 
+# Before the email's own styles, which win. Browsers default to Times.
+_DEFAULT_FONT = (
+    '<style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",'
+    " Roboto, Helvetica, Arial, sans-serif; }</style>"
+)
+
 # Doctype first, or browsers use quirks mode. Links open in a new tab.
-_HTML_START = '<!DOCTYPE html><base target="_blank">'
+_HTML_START = '<!DOCTYPE html><base target="_blank">' + _DEFAULT_FONT
 
 
 class NotFoundError(Exception):

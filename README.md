@@ -81,3 +81,9 @@ Behind an auth proxy:
 - [Specification](docs/global_spec.md)
 - [Backend](docs/backend.md)
 - [Frontend](docs/frontend.md)
+
+
+# TODO
+- show cc, bcc if possible
+- expand and contract the replied region of the email
+- check if the user is actually working
