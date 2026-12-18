@@ -90,8 +90,11 @@ class _Job:
 class IngestionManager:
     """Starts jobs and reports on them."""
 
-    def __init__(self, ignored_labels: Sequence[str] = ()) -> None:
+    def __init__(
+        self, ignored_labels: Sequence[str] = (), stripped_labels: Sequence[str] = ()
+    ) -> None:
         self._ignored_labels = ignored_labels
+        self._stripped_labels = stripped_labels
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
         self._jobs: dict[Path, _Job] = {}  # By data folder.
         self._lock = Lock()
@@ -192,7 +195,7 @@ class IngestionManager:
         job.total_bytes = sum(mailbox.size for mailbox in mailboxes)
         job.phase = IngestPhase.READING
 
-        with IndexWriter(user.data_dir, self._ignored_labels) as writer:
+        with IndexWriter(user.data_dir, self._ignored_labels, self._stripped_labels) as writer:
             finished_bytes = 0
 
             for mailbox in mailboxes:

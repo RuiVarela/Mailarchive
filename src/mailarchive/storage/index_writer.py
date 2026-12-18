@@ -42,8 +42,14 @@ class AddResult(StrEnum):
 class IndexWriter:
     """Use as a context manager, on one thread. Nothing is visible before finish()."""
 
-    def __init__(self, data_dir: Path, ignored_labels: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        ignored_labels: Sequence[str] = (),
+        stripped_labels: Sequence[str] = (),
+    ) -> None:
         self._ignored_labels = frozenset(name.casefold() for name in ignored_labels)
+        self._stripped_labels = frozenset(name.casefold() for name in stripped_labels)
         self._ignored_keys: set[str] = set()
         self._path = schema.index_path(data_dir)
         self._temp = self._path.with_name(self._path.name + _TEMP_SUFFIX)
@@ -107,9 +113,11 @@ class IndexWriter:
                 mail.text[:_MAX_BODY_CHARS], "\n".join(files),
             ),
         )
+        # Stripped after the ignored check: "Trash" may be both.
+        labels = [name for name in mail.labels if name.casefold() not in self._stripped_labels]
         self._db.executemany(
             "INSERT INTO message_labels (label_id, message_id) VALUES (?, ?)",
-            [(self._label_id(name), message_id) for name in mail.labels],
+            [(self._label_id(name), message_id) for name in labels],
         )
         return AddResult.ADDED
 

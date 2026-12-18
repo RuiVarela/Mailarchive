@@ -4,5 +4,9 @@
   "default_user": "me",
   "default_source_dir": "working_folder/source/me",
   "default_data_dir": "working_folder/data/me",
-  "ignored_labels": ["Spam", "Trash", "IMAP_NotJunk", "IMAP_$NotJunk"]
+  "ignored_labels": ["Spam", "Trash", "IMAP_NotJunk", "IMAP_$NotJunk"],
+  "stripped_labels": [
+    "Unread", "Opened", "Archived", "Important",
+    "Category Bills", "Category Foruns", "Category Personal", "Category Promotions", "Category Purchases", "Category Travel", "Category Updates"
+  ]
 }

@@ -127,6 +127,25 @@ def test_ignored_in_newest_file_wins(user: UserContext) -> None:
     assert _query(user, "SELECT subject FROM messages") == [("Mail 2",)]
 
 
+def test_stripped_labels(user: UserContext) -> None:
+    """Imported without the label. Case does not matter; ignored labels still apply."""
+    _write(
+        user, "a.mbox",
+        make_mail(1, X_Gmail_Labels="Opened,Work"), make_mail(2, X_Gmail_Labels="opened"),
+        make_mail(3, X_Gmail_Labels="Opened/Old"), make_mail(4, X_Gmail_Labels="Trash,Opened"),
+    )
+    manager = IngestionManager(ignored_labels=["Trash"], stripped_labels=["OPENED"])
+    status = _ingest(manager, user)
+    manager.stop()
+
+    assert (status["messages"], status["ignored"]) == (3, 1)
+    assert _query(
+        user,
+        "SELECT name, count(*) FROM labels JOIN message_labels ON label_id = id"
+        " GROUP BY name ORDER BY name",
+    ) == [("Opened/Old", 1), ("Work", 1)]
+
+
 def test_search_finds_body(manager: IngestionManager, user: UserContext) -> None:
     html = make_mail(2, "<p>Factura <b>anual</b></p>", Content_Type="text/html")
     _write(user, "a.mbox", make_mail(1, "boas férias"), html)

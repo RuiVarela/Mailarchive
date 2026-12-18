@@ -52,10 +52,11 @@ Read from `$MAILARCHIVE_CONFIG`, else `./config.json`.
 | `default_source_dir` | Their mail folder; must exist |
 | `default_data_dir` | Their index folder |
 | `ignored_labels` | Emails with any of these labels are not imported, e.g. `["Spam", "Trash"]`. Full names, any case. All users |
+| `stripped_labels` | Labels removed from emails, which are still imported, e.g. `["Opened"]`. Full names, any case. All users |
 
 Set the header group (`user_header` and patterns), the `default_*` group, or both. A partial group stops startup.
 
-After changing `ignored_labels`, restart and re-ingest: `curl -X POST http://localhost:8000/api/ingest`.
+After changing `ignored_labels` or `stripped_labels`, restart and re-ingest: `curl -X POST http://localhost:8000/api/ingest`.
 
 Behind an auth proxy:
 

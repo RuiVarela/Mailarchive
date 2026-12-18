@@ -38,6 +38,7 @@ class Config(BaseModel):
     default_data_dir: Optional[Path] = None
 
     ignored_labels: list[str] = Field(default=[], description="Emails with any of these are not imported")
+    stripped_labels: list[str] = Field(default=[], description="Removed from emails, which are still imported")
 
     @model_validator(mode="after")
     def check_groups(self) -> Self:

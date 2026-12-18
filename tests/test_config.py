@@ -62,6 +62,13 @@ def test_ignored_labels(default_settings: Settings) -> None:
         Config(**{**default_settings, "ignored_labels": "Chat"})
 
 
+def test_stripped_labels(default_settings: Settings) -> None:
+    assert Config(**default_settings).stripped_labels == []
+    assert Config(**default_settings, stripped_labels=["Opened"]).stripped_labels == ["Opened"]
+    with pytest.raises(ValueError, match="stripped_labels"):
+        Config(**{**default_settings, "stripped_labels": "Opened"})
+
+
 def test_load_from_env(
     default_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

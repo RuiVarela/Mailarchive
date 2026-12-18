@@ -42,7 +42,7 @@ def create_app(config: Config) -> FastAPI:
     """Create and configure the app."""
     app = FastAPI(title="Mailarchive", lifespan=_lifespan)
     app.state.config = config
-    app.state.ingestion = IngestionManager(config.ignored_labels)
+    app.state.ingestion = IngestionManager(config.ignored_labels, config.stripped_labels)
 
     app.include_router(user.router)
     app.include_router(ingest.router)

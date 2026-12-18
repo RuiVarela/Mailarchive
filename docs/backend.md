@@ -136,6 +136,7 @@ scan *.zip, *.mbox ─► split ─► parse ─► index.db.tmp ─► optimize
 - Always a full rebuild. The rename is atomic: an error or crash keeps the old index.
 - Newest file first: its labels win on duplicates.
 - Emails with a label in `ignored_labels` are left out and counted as `ignored`, also if an older copy lacks the label.
+- Labels in `stripped_labels` are dropped from emails; the emails are kept.
 - Fails if a file is corrupt, or if there are no files or no emails. A partial index never replaces a good one.
 - `warnings`, also logged: `.tgz`/`.gz` files, zips without an mbox, mboxes without emails, conflicting duplicates (one count per mbox). Kept on failure, cleared by the next job.
 - One job at a time; others are `queued`. State is in memory.
