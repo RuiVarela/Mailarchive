@@ -73,10 +73,12 @@ export function messageCard(message, state, signal) {
   return el;
 }
 
-// "To: bob@x.com · Inbox, Work"
+// "To: bob@x.com · Cc: eve@x.com · Inbox, Work"
 function recipientLine(message) {
-  const to = message.recipients ? `To: ${message.recipients}` : "";
-  return [to, message.labels.join(", ")].filter(Boolean).join(" · ");
+  const people = [["To", message.to], ["Cc", message.cc], ["Bcc", message.bcc]]
+    .filter(([, value]) => value)
+    .map(([name, value]) => `${name}: ${value}`);
+  return [...people, message.labels.join(", ")].filter(Boolean).join(" · ");
 }
 
 function attachmentLinks(message) {

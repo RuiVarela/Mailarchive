@@ -209,7 +209,10 @@ def test_thread(client: TestClient, tmp_path: Path) -> None:
     _index(
         tmp_path, "ana",
         make_mail(2, "reply", References="<1@x>", Date=_day(2)),
-        make_mail(1, "first", Date=_day(1), X_Gmail_Labels="Work", To="bob@x.com"),
+        make_mail(
+            1, "first", Date=_day(1), X_Gmail_Labels="Work",
+            To="bob@x.com", Cc="eve@x.com", Bcc="Zé <ze@x.com>",
+        ),
     )
     [summary] = _threads(client)["threads"]
     thread = client.get(f"/api/threads/{summary['key']}", headers=_ANA).json()
@@ -217,7 +220,9 @@ def test_thread(client: TestClient, tmp_path: Path) -> None:
     assert thread["subject"] == "Mail 1"
     assert [message["text"].strip() for message in thread["messages"]] == ["first", "reply"]
     first = thread["messages"][0]
-    assert (first["sender"], first["recipients"]) == ("ana@x.com", "bob@x.com")
+    assert (first["sender"], first["to"], first["cc"], first["bcc"]) == (
+        "ana@x.com", "bob@x.com", "eve@x.com", "Zé <ze@x.com>",
+    )
     assert (first["labels"], first["has_html"], first["attachments"]) == (["Work"], False, [])
 
 

@@ -305,6 +305,15 @@ def test_conversation(page: "playwright_api.Page", mail_dir: Path) -> None:
     assert "first body" in (page.locator(".message-text").first.text_content() or "")
 
 
+def test_recipients(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Open email lists To, Cc and Bcc."""
+    _write(mail_dir, make_mail(1, To="bob@x.com", Cc="eve@x.com", Bcc="ze@x.com"))
+    _open_first(page)
+    playwright_api.expect(page.locator(".message-details")).to_have_text(
+        "To: bob@x.com · Cc: eve@x.com · Bcc: ze@x.com"
+    )
+
+
 def test_reply_hides_quote(page: "playwright_api.Page", mail_dir: Path) -> None:
     """Text and HTML: reply only, until "Show complete message"."""
     _write(

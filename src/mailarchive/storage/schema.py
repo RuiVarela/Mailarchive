@@ -11,7 +11,7 @@ What the user sees, extracted at import: reading never parses an email.
 from pathlib import Path
 
 # Bump on any change to tables or their content: old indexes get rebuilt.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _INDEX_FILE = "index.db"
 
@@ -44,8 +44,12 @@ CREATE TABLE messages (
 
 -- Apart, so that lists never load them. Text and HTML: zlib.
 -- Cuts: string index where the quoted original starts; NULL: none.
+-- People: "Ana <ana@x.com>, bob@x.com"; messages.recipients joins all three.
 CREATE TABLE bodies (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id),
+    to_people  TEXT NOT NULL,
+    cc_people  TEXT NOT NULL,
+    bcc_people TEXT NOT NULL,
     text       BLOB NOT NULL,
     html       BLOB,
     text_cut   INTEGER,

@@ -55,6 +55,7 @@ def test_full_mail() -> None:
     assert mail.recipients == (
         Address("Doe, Jane", "jane@x.com"), Address("", "bob@x.com"), Address("", "eve@x.com"),
     )
+    assert (len(mail.to), mail.cc, mail.bcc) == (2, (Address("", "eve@x.com"),), ())
     assert mail.subject == ("Olá 🎉 " + "long " * 20).strip()
     assert mail.text.strip() == "plain olá"
     assert mail.html is not None and "html olá" in mail.html

@@ -61,6 +61,9 @@ class Mail:
     date: Optional[int]  # Unix seconds.
     senders: tuple[Address, ...]
     recipients: tuple[Address, ...]  # To, Cc, Bcc.
+    to: tuple[Address, ...]
+    cc: tuple[Address, ...]
+    bcc: tuple[Address, ...]
     subject: str
     text: str  # Derived from HTML when there is no plain part.
     html: Optional[str]
@@ -114,6 +117,9 @@ def parse_mail(raw: bytes) -> Mail:
         date=_date(headers),
         senders=_addresses(headers, "from"),
         recipients=_addresses(headers, "to", "cc", "bcc"),
+        to=_addresses(headers, "to"),
+        cc=_addresses(headers, "cc"),
+        bcc=_addresses(headers, "bcc"),
         subject=_first(headers, "subject"),
         text=_plain_text(body),
         html=body.html,

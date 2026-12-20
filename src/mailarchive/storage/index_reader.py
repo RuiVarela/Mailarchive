@@ -60,6 +60,9 @@ class AttachmentInfo:
 class Body:
     """What the conversation view shows of one email."""
 
+    to: str  # "Ana <ana@x.com>, bob@x.com"
+    cc: str
+    bcc: str
     text: str
     has_html: bool
     text_cut: Optional[int]  # Where the quoted original starts; None: no quote.
@@ -183,6 +186,7 @@ class IndexReader:
         thread_id, subject = found
         rows = self._db.execute(
             "SELECT m.id, m.key, m.date, m.sender, m.recipients, m.subject,"
+            " b.to_people, b.cc_people, b.bcc_people,"
             " b.text, b.html IS NOT NULL, b.text_cut, b.html_cut"
             " FROM messages m JOIN bodies b ON b.message_id = m.id"
             " WHERE m.thread_id = ? ORDER BY m.date IS NULL, m.date, m.id",
@@ -194,13 +198,13 @@ class IndexReader:
             MessageRow(
                 message_key, date, sender, recipients, title, self._message_labels(id_),
                 Body(
-                    zlib.decompress(text).decode(), bool(has_html), text_cut, html_cut,
+                    to, cc, bcc, zlib.decompress(text).decode(), bool(has_html), text_cut, html_cut,
                     tuple(files.get(id_, [])),
                 ),
             )
             for (
                 id_, message_key, date, sender, recipients, title,
-                text, has_html, text_cut, html_cut,
+                to, cc, bcc, text, has_html, text_cut, html_cut,
             ) in rows
         ]
 

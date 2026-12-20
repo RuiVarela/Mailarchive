@@ -139,7 +139,9 @@ class MessageDict(TypedDict):
     key: str
     date: Optional[int]
     sender: str
-    recipients: str
+    to: str  # "Ana <ana@x.com>, bob@x.com"
+    cc: str
+    bcc: str
     subject: str
     labels: list[str]
     text: str

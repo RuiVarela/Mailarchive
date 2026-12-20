@@ -164,9 +164,9 @@ class IndexWriter:
         html = mail.html
 
         self._db.execute(
-            "INSERT INTO bodies VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO bodies VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                message_id,
+                message_id, _people(mail.to), _people(mail.cc), _people(mail.bcc),
                 zlib.compress(mail.text.encode()),
                 zlib.compress(html.encode()) if html else None,
                 text_cut(mail.text) if cut else None,

@@ -117,7 +117,7 @@ One SQLite file per user: `<data_dir>/index.db`. Import extracts what the user s
 | Table | One row per | Columns |
 |---|---|---|
 | `messages` | Email | `id, key, thread_id, date, sender, recipients, subject, has_attachment, content_hash` |
-| `bodies` | Email | `message_id, text, html` (zlib), `text_cut, html_cut` (index where the quoted original starts) |
+| `bodies` | Email | `message_id, to_people, cc_people, bcc_people, text, html` (zlib), `text_cut, html_cut` (index where the quoted original starts) |
 | `attachments` | Attachment | `message_id, number, name, content_type, content_id, is_inline, size, data` |
 | `search` (FTS5) | Email | `subject, people, body, attachment_names`; `rowid` = `messages.id` |
 | `threads` | Conversation | `id, key, subject, last_date, count` |
