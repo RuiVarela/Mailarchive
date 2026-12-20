@@ -64,6 +64,12 @@
   background: rgba(0, 0, 0, 0.4);
 }
 
+.search-help-user {
+  margin-bottom: var(--space-4);
+  color: var(--color-fg-secondary);
+  font-size: var(--font-sm);
+}
+
 .search-help-title {
   margin-bottom: var(--space-4);
   font-size: var(--font-lg);

@@ -32,7 +32,7 @@ Any view shows the progress page instead when the API answers 409 (no index).
 
 ## Views
 - **Threads**: sidebar (Gmail's sections, then the user's labels), search, infinite list. Another label changes only the rows; the page and the sidebar stay. "Back" restores search, pages and scroll.
-- **Search help**: the "?" button. Update `components/search-help.js` when operators change. Its "Reindex" button rebuilds the index; progress shows in the banner.
+- **Search help**: the "?" button. Shows the active user. Update `components/search-help.js` when operators change. Its "Reindex" button rebuilds the index; progress shows in the banner.
 - **Thread**: replaces the rows; toolbar and sidebar stay. Searching returns to the list. Only the last email starts open. Attachments below each email.
 - **Progress**: full page on first ingest. Later ones show a banner above the old index.
 - **Banner**: also offers "Update" when files changed, "Retry" after a failure, and lists warnings until dismissed.

@@ -62,7 +62,7 @@ export async function renderThreads(app, firstRoute, { signal, reload, backTo })
         type: "button", className: "labels-toggle", "aria-label": "Labels", onClick: toggleLabels,
       }, icon("menu")),
       search.el,
-      searchHelp({ onReindex: ingest.run }),
+      searchHelp({ user: me.user, onReindex: ingest.run }),
     ),
     ingest.el,
     layout,

@@ -160,7 +160,7 @@ def test_search_survives_back(page: "playwright_api.Page", mail_dir: Path) -> No
 
 
 def test_search_help(page: "playwright_api.Page", mail_dir: Path) -> None:
-    """Lists every operator; Escape closes it."""
+    """Shows the user and every operator; Escape closes it."""
     _write(mail_dir, make_mail(1))
     page.goto("/")
     _wait_rows(page, 1)
@@ -171,6 +171,7 @@ def test_search_help(page: "playwright_api.Page", mail_dir: Path) -> None:
     playwright_api.expect(panel).to_be_visible()
     text = panel.text_content() or ""
     assert [operator for operator in _Operator if f"{operator}:" not in text] == []
+    assert DEFAULT_USER in (page.text_content(".search-help-user") or "")
 
     page.keyboard.press("Escape")
     playwright_api.expect(panel).to_be_hidden()

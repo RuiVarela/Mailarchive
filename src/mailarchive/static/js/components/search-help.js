@@ -1,4 +1,4 @@
-/* "?" button and the panel it opens: how to search, and reindex.
+/* "?" button and the panel it opens: active user, how to search, and reindex.
 
    Native popover: Escape or a click outside closes it.
 */
@@ -28,8 +28,8 @@ const NOTES = [
   "Case and accents are ignored: “ferias” finds “Férias”.",
 ];
 
-// onReindex: rebuilds the index from the mail files.
-export function searchHelp({ onReindex }) {
+// user: active user's name. onReindex: rebuilds the index from the mail files.
+export function searchHelp({ user, onReindex }) {
   const button = h("button", {
     type: "button",
     className: "search-help-button",
@@ -44,6 +44,7 @@ export function searchHelp({ onReindex }) {
     role: "dialog",
     "aria-label": "Search help",
   },
+    h("p", { className: "search-help-user" }, "Signed in as ", h("strong", {}, user)),
     h("h2", { className: "search-help-title" }, "How to search"),
     h("dl", { className: "search-help-examples" }, EXAMPLES.map(([query, meaning]) => [
       h("dt", {}, h("code", {}, query)),
