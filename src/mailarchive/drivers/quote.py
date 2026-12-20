@@ -66,6 +66,8 @@ def reply_html(html: str) -> Optional[str]:
     try:
         finder.feed(html)
         finder.close()
+    except _QuoteFound:
+        pass
     except (AssertionError, ValueError):
         return None
 
@@ -76,6 +78,10 @@ def reply_html(html: str) -> Optional[str]:
     return reply if html_to_text(reply) else None
 
 
+class _QuoteFound(Exception):
+    """Stops the parser: the rest of the email does not matter."""
+
+
 class _QuoteFinder(HTMLParser):
     """Remember where the first quote container starts: (line, column)."""
 
@@ -84,11 +90,9 @@ class _QuoteFinder(HTMLParser):
         self.position: Optional[tuple[int, int]] = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
-        if self.position is not None:
-            return
-
         if _is_quote(tag, dict(attrs)):
             self.position = self.getpos()
+            raise _QuoteFound
 
 
 def _is_quote(tag: str, attrs: dict[str, Optional[str]]) -> bool:
