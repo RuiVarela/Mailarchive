@@ -130,3 +130,4 @@ Behind an auth proxy:
 
 # TODO
 - side panel has a fixed size, it should have a max size instead and normally adapt to the content width
+- confirm multi user support, with header
