@@ -13,7 +13,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Optional, Self
 
-from mailarchive.drivers.mime import Address, Mail, parse_mail, same_content
+from mailarchive.drivers.mime import Address, Mail, content_hash, parse_mail
+from mailarchive.drivers.quote import html_cut, is_forward, text_cut
 from mailarchive.storage import schema
 from mailarchive.storage.source import SourceStamp
 
@@ -91,20 +92,23 @@ class IndexWriter:
         recipients = _people(mail.recipients)
         files = [item.name for item in mail.attachments if not item.is_inline]
 
+        digest = content_hash(data)
+
         cursor = self._db.execute(
             "INSERT OR IGNORE INTO messages"
-            " (key, thread_id, date, sender, recipients, subject, has_attachment)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " (key, thread_id, date, sender, recipients, subject, has_attachment, content_hash)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 key, self._thread_id(_thread_key(mail, key)), mail.date,
-                sender, recipients, mail.subject, bool(files),
+                sender, recipients, mail.subject, bool(files), digest,
             ),
         )
         if cursor.rowcount == 0:
-            return AddResult.DUPLICATE if self._is_stored(key, data) else AddResult.CONFLICT
+            return AddResult.DUPLICATE if self._is_stored(key, digest) else AddResult.CONFLICT
 
         message_id = cursor.lastrowid
-        self._db.execute("INSERT INTO raw VALUES (?, ?)", (message_id, zlib.compress(data)))
+        assert message_id is not None
+        self._add_content(message_id, mail)
         self._db.execute(
             "INSERT INTO search (rowid, subject, people, body, attachment_names)"
             " VALUES (?, ?, ?, ?, ?)",
@@ -153,12 +157,39 @@ class IndexWriter:
 
         return key in self._ignored_keys
 
-    def _is_stored(self, key: str, data: bytes) -> bool:
+    def _add_content(self, message_id: int, mail: Mail) -> None:
+        """Body, quote cuts and attachments: all that reading needs."""
+        # Forwards keep their original: it is the point.
+        cut = not is_forward(mail.subject)
+        html = mail.html
+
+        self._db.execute(
+            "INSERT INTO bodies VALUES (?, ?, ?, ?, ?)",
+            (
+                message_id,
+                zlib.compress(mail.text.encode()),
+                zlib.compress(html.encode()) if html else None,
+                text_cut(mail.text) if cut else None,
+                html_cut(html) if cut and html else None,
+            ),
+        )
+        self._db.executemany(
+            "INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    message_id, number, item.name, item.content_type, item.content_id,
+                    item.is_inline, len(item.data), item.data,
+                )
+                for number, item in enumerate(mail.attachments)
+            ],
+        )
+
+    def _is_stored(self, key: str, digest: str) -> bool:
         """True if the email kept under this key has the same content."""
         [kept] = self._db.execute(
-            "SELECT data FROM raw JOIN messages ON id = message_id WHERE key = ?", (key,)
+            "SELECT content_hash FROM messages WHERE key = ?", (key,)
         ).fetchone()
-        return same_content(zlib.decompress(kept), data)
+        return bool(kept == digest)
 
     def _thread_id(self, key: str) -> int:
         return self._row_id(self._thread_ids, "INSERT INTO threads (key) VALUES (?)", key)

@@ -4,7 +4,8 @@
    On Mon, Ana <ana@x.com> wrote:    ← cut here: the earliest marker
    > hello
 
-Never raises: None when no quote is found, or nothing is left before it.
+Cuts are string indexes: reply = text[:cut]. Never raises: None when no
+quote is found, or nothing is left before it.
 """
 import re
 from html.parser import HTMLParser
@@ -32,10 +33,9 @@ _OUTLOOK_HEADER = re.compile(
     re.MULTILINE,
 )
 
-# "> …" lines up to the end; inline answers between them are not a quote.
-_TRAILING_QUOTE = re.compile(r"^>.*(?:\n(?:>.*|[ \t]*))*\s*\Z", re.MULTILINE)
+_TEXT_MARKERS = (_ATTRIBUTION, _ORIGINAL_MESSAGE, _OUTLOOK_HEADER)
 
-_TEXT_MARKERS = (_ATTRIBUTION, _ORIGINAL_MESSAGE, _OUTLOOK_HEADER, _TRAILING_QUOTE)
+_QUOTE_PREFIX = ">"
 
 # Gmail, Thunderbird, Yahoo, Proton.
 _QUOTE_CLASS_PREFIXES = ("gmail_quote", "moz-cite-prefix", "yahoo_quoted", "protonmail_quote")
@@ -48,19 +48,31 @@ _OUTLOOK_BORDER = re.compile(r"border-top:\s*solid\s+#(?:B5C4DF|E1E1E1)", re.IGN
 
 _CITE = "cite"
 
+# "Fwd: x", "Enc: x": the original is the point, so it stays.
+_FORWARD = re.compile(r"\s*(?:fwd?|enc|tr|wg|rv)\s*:", re.IGNORECASE)
 
-def reply_text(text: str) -> Optional[str]:
-    """Text before the quoted original."""
+
+def is_forward(subject: str) -> bool:
+    """Forwards keep their original: do not cut them."""
+    return _FORWARD.match(subject) is not None
+
+
+def text_cut(text: str) -> Optional[int]:
+    """Where the quoted original starts in plain text."""
     starts = [match.start() for marker in _TEXT_MARKERS if (match := marker.search(text))]
+    trailing = _trailing_quote(text)
+    if trailing is not None:
+        starts.append(trailing)
+
     if not starts:
         return None
 
-    reply = text[:min(starts)].rstrip()
-    return reply or None
+    cut = min(starts)
+    return cut if text[:cut].strip() else None
 
 
-def reply_html(html: str) -> Optional[str]:
-    """HTML before the quoted original. The browser closes open tags."""
+def html_cut(html: str) -> Optional[int]:
+    """Where the quoted original starts in HTML. The browser closes tags left open."""
     finder = _QuoteFinder()
 
     try:
@@ -74,8 +86,28 @@ def reply_html(html: str) -> Optional[str]:
     if finder.position is None:
         return None
 
-    reply = html[:_offset(html, finder.position)]
-    return reply if html_to_text(reply) else None
+    cut = _offset(html, finder.position)
+    return cut if html_to_text(html[:cut]) else None
+
+
+def _trailing_quote(text: str) -> Optional[int]:
+    """Start of the "> …" lines that end the text. Inline answers between them are not a quote.
+
+    A line scan, not a regex: one backtracked for seconds on long quotes.
+    """
+    start = None
+    position = len(text)
+
+    for line in reversed(text.splitlines(keepends=True)):
+        position -= len(line)
+        if line.startswith(_QUOTE_PREFIX):
+            start = position
+            continue
+
+        if line.strip():
+            break
+
+    return start
 
 
 class _QuoteFound(Exception):

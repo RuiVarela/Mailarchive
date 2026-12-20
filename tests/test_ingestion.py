@@ -89,9 +89,10 @@ def test_tables(manager: IngestionManager, user: UserContext) -> None:
         "SELECT name, count(*) FROM labels JOIN message_labels ON label_id = id"
         " GROUP BY name ORDER BY name",
     ) == [("Inbox", 2), ("Work", 1)]
-    [(data,)] = _query(user, "SELECT data FROM raw JOIN messages m ON m.id = message_id"
+    [(text,)] = _query(user, "SELECT text FROM bodies JOIN messages m ON m.id = message_id"
                              " WHERE subject = 'Mail 1'")
-    assert zlib.decompress(data) == mail
+    assert zlib.decompress(text).decode().strip() == "férias em março"
+    assert _query(user, "SELECT name FROM sqlite_master WHERE name = 'raw'") == []
 
 
 def test_ignored_labels(user: UserContext) -> None:

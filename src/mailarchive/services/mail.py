@@ -4,12 +4,10 @@ import re
 from dataclasses import replace
 from typing import Optional
 
-from mailarchive.drivers.quote import reply_html, reply_text
 from mailarchive.services.search import parse_query
 from mailarchive.storage.index_reader import (
     Attachment,
     IndexReader,
-    Mail,
     MessageRow,
     ThreadPosition,
     ThreadRow,
@@ -38,9 +36,6 @@ _CATEGORY_PREFIX = "Category "  # "Category Updates"; after the others.
 
 # "<last_date>_<id>" of the last conversation shown. Bounded: SQLite has 64-bit integers.
 _CURSOR = re.compile(r"(-?[0-9]{1,18})_([0-9]{1,18})")
-
-# "Fwd: x", "Enc: x": the original is the point, so it stays.
-_FORWARD = re.compile(r"\s*(?:fwd?|enc|tr|wg|rv)\s*:", re.IGNORECASE)
 
 # Before the email's own styles, which win. Browsers default to Times.
 _DEFAULT_FONT = (
@@ -106,21 +101,26 @@ def get_thread(user: UserContext, key: str) -> ThreadDict:
 
 def get_html(user: UserContext, key: str, view: HtmlView) -> str:
     """Untrusted HTML: serve only under a strict CSP. Raises NotFoundError."""
-    mail = _read_mail(user, key)
-    if not mail.html:
+    with IndexReader(user.data_dir) as reader:
+        body = reader.html(key)
+
+    if body is None:
+        raise NotFoundError("Unknown email")
+    if not body.html:
         raise NotFoundError("Email has no HTML")
 
-    html = _reply_html(mail) if view == HtmlView.REPLY else None
-    return _HTML_START + _embed_images(html or mail.html, mail.attachments)
+    html = body.html[:body.cut] if view == HtmlView.REPLY and body.cut else body.html
+    return _HTML_START + _embed_images(html, body.images)
 
 
 def get_attachment(user: UserContext, key: str, number: int) -> Attachment:
     """Attachment by position. Raises NotFoundError."""
-    attachments = _read_mail(user, key).attachments
-    if not 0 <= number < len(attachments):
-        raise NotFoundError("Unknown attachment")
+    with IndexReader(user.data_dir) as reader:
+        item = reader.attachment(key, number)
 
-    return attachments[number]
+    if item is None:
+        raise NotFoundError("Unknown attachment")
+    return item
 
 
 def _label_kind(name: str) -> LabelKind:
@@ -135,18 +135,9 @@ def _label_rank(name: str) -> int:
     return len(_SYSTEM_LABELS) + (_label_kind(name) == LabelKind.USER)
 
 
-def _read_mail(user: UserContext, key: str) -> Mail:
-    with IndexReader(user.data_dir) as reader:
-        mail = reader.mail(key)
-
-    if mail is None:
-        raise NotFoundError("Unknown email")
-    return mail
-
-
 def _embed_images(html: str, attachments: tuple[Attachment, ...]) -> str:
     """"cid:logo" → "data:image/png;base64,…"."""
-    images = {item.content_id: item for item in attachments if item.is_inline and item.content_id}
+    images = {item.content_id: item for item in attachments if item.content_id}
     if not images:
         return html
 
@@ -158,19 +149,6 @@ def _embed_images(html: str, attachments: tuple[Attachment, ...]) -> str:
 
 def _data_uri(item: Attachment) -> str:
     return f"data:{item.content_type};base64,{base64.b64encode(item.data).decode()}"
-
-
-def _reply_html(mail: Mail) -> Optional[str]:
-    """None for forwards, and when there is no quote."""
-    if not mail.html or _FORWARD.match(mail.subject):
-        return None
-    return reply_html(mail.html)
-
-
-def _reply_text(mail: Mail) -> Optional[str]:
-    if _FORWARD.match(mail.subject):
-        return None
-    return reply_text(mail.text)
 
 
 def _summary(row: ThreadRow) -> ThreadSummaryDict:
@@ -186,8 +164,9 @@ def _summary(row: ThreadRow) -> ThreadSummaryDict:
 
 
 def _message(row: MessageRow) -> MessageDict:
-    reply = _reply_text(row.mail)
-    has_quote = _reply_html(row.mail) is not None if row.mail.html else reply is not None
+    body = row.body
+    cut = body.html_cut if body.has_html else body.text_cut
+    reply = body.text[:body.text_cut].rstrip() if body.text_cut else body.text
 
     return {
         "key": row.key,
@@ -196,18 +175,18 @@ def _message(row: MessageRow) -> MessageDict:
         "recipients": row.recipients,
         "subject": row.subject,
         "labels": list(row.labels),
-        "text": row.mail.text,
-        "reply_text": reply or row.mail.text,
-        "has_html": bool(row.mail.html),
-        "has_quote": has_quote,
+        "text": body.text,
+        "reply_text": reply,
+        "has_html": body.has_html,
+        "has_quote": cut is not None,
         "attachments": [
             {
                 "name": item.name,
                 "content_type": item.content_type,
-                "size": len(item.data),
+                "size": item.size,
                 "is_inline": item.is_inline,
             }
-            for item in row.mail.attachments
+            for item in body.attachments
         ],
     }
 

@@ -27,7 +27,7 @@ Adapt, from the Moments project (normally at `../moments`), `Dockerfile`, `docke
 | Decision | Reason |
 |---|---|
 | SQLite FTS5, not notmuch | notmuch needs one file per email; Takeout already gives threads and labels |
-| Complete emails in SQLite | Zips cannot be read from an offset; one file to replace |
+| Visible parts in SQLite, not raw emails | Zips cannot be read from an offset; reading never parses. A "View original" would need raw emails back |
 | Full rebuild, no update | Each Takeout is a full export; about 3 min for 3 GB |
 | One ingest thread for all users | Parsing holds the GIL; more threads would not be faster |
 | Trust the user header | Login belongs to the proxy; risk in [README](../README.md#security) |

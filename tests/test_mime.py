@@ -4,7 +4,7 @@ from email.message import EmailMessage
 
 import pytest
 
-from mailarchive.drivers.mime import Address, parse_mail, same_content
+from mailarchive.drivers.mime import Address, content_hash, parse_mail
 from mailarchive.drivers.text import decode_bytes, decode_text, html_to_text
 
 _JAN_1 = 1704103200  # 2024-01-01 10:00 UTC
@@ -74,8 +74,8 @@ def test_full_mail() -> None:
         (b"A: 1\nX-Gmail-Labels: a\nB: 2\n\nbody\nX-Gmail-Labels: z\n", False),  # In the body.
     ],
 )
-def test_same_content(other: bytes, expected: bool) -> None:
-    assert same_content(b"A: 1\nX-Gmail-Labels: a\nB: 2\n\nbody", other) == expected
+def test_content_hash(other: bytes, expected: bool) -> None:
+    assert (content_hash(b"A: 1\nX-Gmail-Labels: a\nB: 2\n\nbody") == content_hash(other)) == expected
 
 
 def test_embedded_mail_with_broken_header() -> None:
@@ -211,6 +211,6 @@ def test_mutated_mail_never_raises() -> None:
             item.name.encode()
 
 
-def test_same_content_crlf() -> None:
+def test_content_hash_crlf() -> None:
     """Labels as the last header."""
-    assert same_content(b"A: 1\r\nX-Gmail-Labels: a\r\n\r\nbody", b"A: 1\r\n\r\nbody")
+    assert content_hash(b"A: 1\r\nX-Gmail-Labels: a\r\n\r\nbody") == content_hash(b"A: 1\r\n\r\nbody")

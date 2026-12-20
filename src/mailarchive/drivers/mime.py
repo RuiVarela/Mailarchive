@@ -1,5 +1,6 @@
 """Parse one raw email into plain data."""
 import csv
+import hashlib
 import html as html_lib
 import mimetypes
 import re
@@ -120,9 +121,9 @@ def parse_mail(raw: bytes) -> Mail:
     )
 
 
-def same_content(first: bytes, second: bytes) -> bool:
-    """Compare raw emails, ignoring Gmail labels: they change between Takeouts."""
-    return first == second or _without_labels(first) == _without_labels(second)
+def content_hash(raw: bytes) -> str:
+    """Equal for the same email, ignoring Gmail labels: they change between Takeouts."""
+    return hashlib.sha256(_without_labels(raw)).hexdigest()
 
 
 # --- Headers ---

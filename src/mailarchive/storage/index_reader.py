@@ -11,8 +11,6 @@ from typing import Any, Optional, Self
 
 # "as": services get these types from here, not from the driver.
 from mailarchive.drivers.mime import Attachment as Attachment
-from mailarchive.drivers.mime import Mail as Mail
-from mailarchive.drivers.mime import parse_mail
 from mailarchive.storage import schema
 from mailarchive.storage.source import SourceStamp
 from mailarchive.types import MailFilter, MatchKind, Term
@@ -49,8 +47,38 @@ class ThreadRow:
 
 
 @dataclass(frozen=True)
+class AttachmentInfo:
+    """An attachment, without its data."""
+
+    name: str
+    content_type: str
+    size: int
+    is_inline: bool
+
+
+@dataclass(frozen=True)
+class Body:
+    """What the conversation view shows of one email."""
+
+    text: str
+    has_html: bool
+    text_cut: Optional[int]  # Where the quoted original starts; None: no quote.
+    html_cut: Optional[int]
+    attachments: tuple[AttachmentInfo, ...]  # By number.
+
+
+@dataclass(frozen=True)
+class HtmlBody:
+    """An email's HTML, and the images it shows through "cid:"."""
+
+    html: Optional[str]  # None: text-only email.
+    cut: Optional[int]
+    images: tuple[Attachment, ...]
+
+
+@dataclass(frozen=True)
 class MessageRow:
-    """One email, with its parsed content."""
+    """One email, with its content."""
 
     key: str
     date: Optional[int]
@@ -58,7 +86,7 @@ class MessageRow:
     recipients: str
     subject: str
     labels: tuple[str, ...]
-    mail: Mail
+    body: Body
 
 
 def load_stamps(data_dir: Path) -> Optional[list[SourceStamp]]:
@@ -154,25 +182,78 @@ class IndexReader:
 
         thread_id, subject = found
         rows = self._db.execute(
-            "SELECT m.id, m.key, m.date, m.sender, m.recipients, m.subject, r.data"
-            " FROM messages m JOIN raw r ON r.message_id = m.id"
+            "SELECT m.id, m.key, m.date, m.sender, m.recipients, m.subject,"
+            " b.text, b.html IS NOT NULL, b.text_cut, b.html_cut"
+            " FROM messages m JOIN bodies b ON b.message_id = m.id"
             " WHERE m.thread_id = ? ORDER BY m.date IS NULL, m.date, m.id",
             (thread_id,),
-        )
+        ).fetchall()
+        files = self._attachment_infos([row[0] for row in rows])
+
         return subject, [
             MessageRow(
-                message_key, date, sender, recipients, title,
-                self._message_labels(id_), _unpack(data),
+                message_key, date, sender, recipients, title, self._message_labels(id_),
+                Body(
+                    zlib.decompress(text).decode(), bool(has_html), text_cut, html_cut,
+                    tuple(files.get(id_, [])),
+                ),
             )
-            for id_, message_key, date, sender, recipients, title, data in rows
+            for (
+                id_, message_key, date, sender, recipients, title,
+                text, has_html, text_cut, html_cut,
+            ) in rows
         ]
 
-    def mail(self, key: str) -> Optional[Mail]:
-        """One email; None if unknown."""
+    def html(self, key: str) -> Optional[HtmlBody]:
+        """One email's HTML; None if the email is unknown."""
         found = self._db.execute(
-            "SELECT data FROM raw JOIN messages ON id = message_id WHERE key = ?", (key,)
+            "SELECT id, html, html_cut FROM messages JOIN bodies ON id = message_id"
+            " WHERE key = ?",
+            (key,),
         ).fetchone()
-        return _unpack(found[0]) if found else None
+        if found is None:
+            return None
+
+        message_id, html, cut = found
+        if html is None:
+            return HtmlBody(None, None, ())
+
+        rows = self._db.execute(
+            "SELECT name, content_type, data, content_id FROM attachments"
+            " WHERE message_id = ? AND is_inline AND content_id IS NOT NULL",
+            (message_id,),
+        )
+        images = tuple(
+            Attachment(name, kind, data, content_id, True) for name, kind, data, content_id in rows
+        )
+        return HtmlBody(zlib.decompress(html).decode(), cut, images)
+
+    def attachment(self, key: str, number: int) -> Optional[Attachment]:
+        """One attachment by position; None if unknown."""
+        found = self._db.execute(
+            "SELECT name, content_type, data, content_id, is_inline"
+            " FROM attachments JOIN messages ON id = message_id"
+            " WHERE key = ? AND number = ?",
+            (key, number),
+        ).fetchone()
+        if found is None:
+            return None
+
+        name, kind, data, content_id, is_inline = found
+        return Attachment(name, kind, data, content_id, bool(is_inline))
+
+    def _attachment_infos(self, ids: list[int]) -> dict[int, list[AttachmentInfo]]:
+        """Attachments by email, in order; data not loaded."""
+        infos: dict[int, list[AttachmentInfo]] = {}
+        rows = self._db.execute(
+            "SELECT message_id, name, content_type, size, is_inline FROM attachments"
+            f" WHERE message_id IN ({_marks(ids)}) ORDER BY message_id, number",
+            ids,
+        )
+        for message_id, name, kind, size, is_inline in rows:
+            info = AttachmentInfo(name, kind, size, bool(is_inline))
+            infos.setdefault(message_id, []).append(info)
+        return infos
 
     def _message_labels(self, message_id: int) -> tuple[str, ...]:
         rows = self._db.execute(
@@ -293,9 +374,6 @@ def _marks(values: list[int]) -> str:
     """Placeholders: [7, 8] → ?,?"""
     return ",".join("?" * len(values))
 
-
-def _unpack(data: bytes) -> Mail:
-    return parse_mail(zlib.decompress(data))
 
 
 def _connect(path: Path) -> sqlite3.Connection:

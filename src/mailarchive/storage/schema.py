@@ -1,14 +1,17 @@
 """Index tables.
 
     threads 1 ── n messages n ── n labels
-                      ├── 1 raw
+                      ├── 1 bodies
+                      ├── n attachments
                       └── 1 search
+
+What the user sees, extracted at import: reading never parses an email.
     sources
 """
 from pathlib import Path
 
 # Bump on any change to tables or their content: old indexes get rebuilt.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _INDEX_FILE = "index.db"
 
@@ -35,14 +38,32 @@ CREATE TABLE messages (
     sender         TEXT NOT NULL,
     recipients     TEXT NOT NULL,
     subject        TEXT NOT NULL,
-    has_attachment INTEGER NOT NULL
+    has_attachment INTEGER NOT NULL,
+    content_hash   TEXT NOT NULL  -- Tells duplicates from conflicts.
 );
 
--- Complete email, zlib. Apart, so that lists never load it.
-CREATE TABLE raw (
+-- Apart, so that lists never load them. Text and HTML: zlib.
+-- Cuts: string index where the quoted original starts; NULL: none.
+CREATE TABLE bodies (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id),
-    data       BLOB NOT NULL
+    text       BLOB NOT NULL,
+    html       BLOB,
+    text_cut   INTEGER,
+    html_cut   INTEGER
 );
+
+-- number: position in the email, the attachment's address.
+CREATE TABLE attachments (
+    message_id   INTEGER NOT NULL REFERENCES messages(id),
+    number       INTEGER NOT NULL,
+    name         TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    content_id   TEXT,
+    is_inline    INTEGER NOT NULL,
+    size         INTEGER NOT NULL,
+    data         BLOB NOT NULL,
+    PRIMARY KEY (message_id, number)
+) WITHOUT ROWID;
 
 CREATE TABLE labels (
     id   INTEGER PRIMARY KEY,

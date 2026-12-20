@@ -1,7 +1,11 @@
 """Quoted original detection."""
+import time
+
 import pytest
 
-from mailarchive.drivers.quote import reply_html, reply_text
+from mailarchive.drivers.quote import html_cut, is_forward, text_cut
+
+_FAST_SECONDS = 0.05
 
 
 @pytest.mark.parametrize("text", [
@@ -13,7 +17,8 @@ from mailarchive.drivers.quote import reply_html, reply_text
     "Thanks!\n\n> hello\n> there\n",
 ])
 def test_text_quote(text: str) -> None:
-    assert reply_text(text) == "Thanks!"
+    cut = text_cut(text)
+    assert cut is not None and text[:cut].rstrip() == "Thanks!"
 
 
 @pytest.mark.parametrize("text", [
@@ -22,7 +27,7 @@ def test_text_quote(text: str) -> None:
     "On Mon, Ana wrote:\n> hello\n",  # Nothing left: show it all.
 ])
 def test_text_without_quote(text: str) -> None:
-    assert reply_text(text) is None
+    assert text_cut(text) is None
 
 
 @pytest.mark.parametrize("quote", [
@@ -36,7 +41,8 @@ def test_text_without_quote(text: str) -> None:
 ])
 def test_html_quote(quote: str) -> None:
     reply = '<html><body><div dir="ltr">Thanks!</div>\n'
-    assert reply_html(f"{reply}{quote}</body></html>") == reply
+    html = f"{reply}{quote}</body></html>"
+    assert html[:html_cut(html) or 0] == reply
 
 
 @pytest.mark.parametrize("html", [
@@ -45,4 +51,19 @@ def test_html_quote(quote: str) -> None:
     "<p>Broken <![foo",
 ])
 def test_html_without_quote(html: str) -> None:
-    assert reply_html(html) is None
+    assert html_cut(html) is None
+
+
+@pytest.mark.parametrize(("subject", "expected"), [
+    ("Fwd: x", True), ("FW: x", True), ("Enc: x", True), ("Re: x", False), ("Fwd x", False),
+])
+def test_forward(subject: str, expected: bool) -> None:
+    assert is_forward(subject) == expected
+
+
+def test_many_quote_lines_are_fast() -> None:
+    """Long quoted blocks followed by text: linear time, not backtracking."""
+    text = "Hi\n" + "> a\n\n" * 3000 + "end\n"
+    start = time.perf_counter()
+    assert text_cut(text) is None
+    assert time.perf_counter() - start < _FAST_SECONDS

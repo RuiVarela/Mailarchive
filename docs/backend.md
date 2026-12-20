@@ -75,6 +75,8 @@ takeout-*.zip ─┐
 
 Measured on 500 MB of synthetic mail (8,341 messages): 7.5 s from `.mbox`, 8.6 s from `.zip`, 48 MB of memory.
 
+Measured on a real 750 MB Takeout: full import 45 s; index 960 MB. A 23-email conversation with 38 MB of attachments: 25 ms.
+
 ## API
 
 | Endpoint | Purpose | State |
@@ -88,7 +90,7 @@ Measured on 500 MB of synthetic mail (8,341 messages): 7.5 s from `.mbox`, 8.6 s
 | `POST /api/ingest` | Start (202) | Done |
 | `GET /api/ingest/status` | Progress | Done |
 
-Quoted originals: `has_quote` and `reply_text` per email. Markers: Gmail, Outlook, Apple Mail, Thunderbird, Yahoo, Proton classes and ids; in text, "On … wrote:" (also pt, fr, es, de, it, nl), "Original Message", Outlook headers, trailing `>` lines. Forwards (`Fwd:`, `Enc:`…) stay whole.
+Quoted originals: `has_quote` and `reply_text` per email, from cuts found at import. Markers: Gmail, Outlook, Apple Mail, Thunderbird, Yahoo, Proton classes and ids; in text, "On … wrote:" (also pt, fr, es, de, it, nl), "Original Message", Outlook headers, trailing `>` lines. Forwards (`Fwd:`, `Enc:`…) stay whole.
 
 Mail endpoints return 409 without a usable index, 404 for unknown keys, 400 for a bad cursor. Response shapes: `types.py`.
 
@@ -110,19 +112,20 @@ q ─► parse_query ─► MailFilter ─► _Query (SQL) ─► threads with a
 Measured on 100,000 synthetic emails: 1 ms to browse, up to about 200 ms to search.
 
 ## Index
-One SQLite file per user: `<data_dir>/index.db`. It holds each raw email, compressed: zips cannot be read from an offset. Once ingested, mail is readable without the source.
+One SQLite file per user: `<data_dir>/index.db`. Import extracts what the user sees; reading and searching never parse an email. The raw email is not kept: once ingested, mail is readable without the source, but rebuilding needs it.
 
 | Table | One row per | Columns |
 |---|---|---|
-| `messages` | Email | `id, key, thread_id, date, sender, recipients, subject, has_attachment` |
-| `raw` | Email | `message_id, data` (complete email, zlib) |
+| `messages` | Email | `id, key, thread_id, date, sender, recipients, subject, has_attachment, content_hash` |
+| `bodies` | Email | `message_id, text, html` (zlib), `text_cut, html_cut` (index where the quoted original starts) |
+| `attachments` | Attachment | `message_id, number, name, content_type, content_id, is_inline, size, data` |
 | `search` (FTS5) | Email | `subject, people, body, attachment_names`; `rowid` = `messages.id` |
 | `threads` | Conversation | `id, key, subject, last_date, count` |
 | `labels` | Gmail label | `id, name` |
 | `message_labels` | Email and label | `label_id, message_id` |
 | `sources` | Ingested file | `name, size, mtime` |
 
-- `messages.key`: hash of `Message-ID`, else of the raw email. Used in URLs; stable across ingests. A repeated key is a duplicate and is dropped, with a warning if the content differs (`X-Gmail-Labels` aside).
+- `messages.key`: hash of `Message-ID`, else of the raw email. Used in URLs; stable across ingests. A repeated key is a duplicate and is dropped, with a warning if `content_hash` differs (hash of the raw email without `X-Gmail-Labels`).
 - Thread: `X-GM-THRID`, else first reference, else the email itself. Its subject is the oldest email's.
 - Labels: `X-Gmail-Labels`. Gmail localizes them: its own (Inbox, Sent…) are recognized in English only, in `services/mail.py`. In other languages they count as user labels.
 - Unknown dates: null in `messages`, 0 in `threads`.
@@ -132,7 +135,7 @@ One SQLite file per user: `<data_dir>/index.db`. It holds each raw email, compre
 ## Ingestion
 
 ```
-scan *.zip, *.mbox ─► split ─► parse ─► index.db.tmp ─► optimize ─► rename to index.db
+scan *.zip, *.mbox ─► split ─► parse ─► quote cuts ─► index.db.tmp ─► optimize ─► rename to index.db
                                  └─ bad email: log with file name, skipped++
 ```
 

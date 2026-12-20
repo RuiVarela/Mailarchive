@@ -1,5 +1,6 @@
 """Mail endpoints, on a real index."""
 import base64
+import email
 import random
 from email.message import EmailMessage
 from http import HTTPStatus
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from mailarchive.app import create_app
 from mailarchive.config import Config
+from mailarchive.drivers import mime
 from mailarchive.services import mail as mail_service
 from mailarchive.storage import source
 from mailarchive.storage.index_writer import IndexWriter
@@ -28,11 +30,31 @@ def client(header_settings: dict[str, Any]) -> TestClient:
     return TestClient(create_app(Config(**header_settings)))
 
 
+# Parsing allowed: only while _index() runs.
+_indexing = [False]
+
+
+@pytest.fixture(autouse=True)
+def _no_parsing_after_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading mail must never parse it: that is done once, at import."""
+    real = email.message_from_bytes
+
+    def parse(data: bytes) -> Any:
+        assert _indexing[0], "Parsed outside import"
+        return real(data)
+
+    monkeypatch.setattr(mime, "message_from_bytes", parse)
+
+
 def _index(tmp_path: Path, user: str, *mails: bytes) -> None:
-    with IndexWriter(tmp_path / "data" / user) as writer:
-        for data in mails:
-            writer.add(data)
-        writer.finish([source.SourceStamp("a.mbox", 1, 1)])
+    _indexing[0] = True
+    try:
+        with IndexWriter(tmp_path / "data" / user) as writer:
+            for data in mails:
+                writer.add(data)
+            writer.finish([source.SourceStamp("a.mbox", 1, 1)])
+    finally:
+        _indexing[0] = False
 
 
 def _day(day: int) -> str:
