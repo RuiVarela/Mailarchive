@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 from typing import Optional
 
+from mailarchive.drivers.quote import reply_html, reply_text
 from mailarchive.services.search import parse_query
 from mailarchive.storage.index_reader import (
     Attachment,
@@ -15,6 +16,7 @@ from mailarchive.storage.index_reader import (
 )
 from mailarchive.storage.index_reader import NoIndexError as NoIndexError
 from mailarchive.types import (
+    HtmlView,
     LabelDict,
     LabelKind,
     MessageDict,
@@ -36,6 +38,9 @@ _CATEGORY_PREFIX = "Category "  # "Category Updates"; after the others.
 
 # "<last_date>_<id>" of the last conversation shown. Bounded: SQLite has 64-bit integers.
 _CURSOR = re.compile(r"(-?[0-9]{1,18})_([0-9]{1,18})")
+
+# "Fwd: x", "Enc: x": the original is the point, so it stays.
+_FORWARD = re.compile(r"\s*(?:fwd?|enc|tr|wg|rv)\s*:", re.IGNORECASE)
 
 # Before the email's own styles, which win. Browsers default to Times.
 _DEFAULT_FONT = (
@@ -99,13 +104,14 @@ def get_thread(user: UserContext, key: str) -> ThreadDict:
     return {"key": key, "subject": subject, "messages": [_message(row) for row in rows]}
 
 
-def get_html(user: UserContext, key: str) -> str:
+def get_html(user: UserContext, key: str, view: HtmlView) -> str:
     """Untrusted HTML: serve only under a strict CSP. Raises NotFoundError."""
     mail = _read_mail(user, key)
     if not mail.html:
         raise NotFoundError("Email has no HTML")
 
-    return _HTML_START + _embed_images(mail.html, mail.attachments)
+    html = _reply_html(mail) if view == HtmlView.REPLY else None
+    return _HTML_START + _embed_images(html or mail.html, mail.attachments)
 
 
 def get_attachment(user: UserContext, key: str, number: int) -> Attachment:
@@ -154,6 +160,19 @@ def _data_uri(item: Attachment) -> str:
     return f"data:{item.content_type};base64,{base64.b64encode(item.data).decode()}"
 
 
+def _reply_html(mail: Mail) -> Optional[str]:
+    """None for forwards, and when there is no quote."""
+    if not mail.html or _FORWARD.match(mail.subject):
+        return None
+    return reply_html(mail.html)
+
+
+def _reply_text(mail: Mail) -> Optional[str]:
+    if _FORWARD.match(mail.subject):
+        return None
+    return reply_text(mail.text)
+
+
 def _summary(row: ThreadRow) -> ThreadSummaryDict:
     return {
         "key": row.key,
@@ -167,6 +186,9 @@ def _summary(row: ThreadRow) -> ThreadSummaryDict:
 
 
 def _message(row: MessageRow) -> MessageDict:
+    reply = _reply_text(row.mail)
+    has_quote = _reply_html(row.mail) is not None if row.mail.html else reply is not None
+
     return {
         "key": row.key,
         "date": row.date,
@@ -175,7 +197,9 @@ def _message(row: MessageRow) -> MessageDict:
         "subject": row.subject,
         "labels": list(row.labels),
         "text": row.mail.text,
+        "reply_text": reply or row.mail.text,
         "has_html": bool(row.mail.html),
+        "has_quote": has_quote,
         "attachments": [
             {
                 "name": item.name,

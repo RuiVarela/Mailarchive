@@ -45,8 +45,9 @@ export function getIngestStatus(signal) {
   return request("/api/ingest/status", { signal });
 }
 
-export function htmlUrl(messageKey) {
-  return `/api/messages/${encodeURIComponent(messageKey)}/html`;
+// view: HtmlView.
+export function htmlUrl(messageKey, view) {
+  return `/api/messages/${encodeURIComponent(messageKey)}/html?view=${view}`;
 }
 
 export function attachmentUrl(messageKey, number) {

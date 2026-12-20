@@ -1,6 +1,7 @@
 /* One email: header, and on demand its body and attachments. */
 
 import { attachmentUrl } from "../api.js";
+import { HtmlView } from "../constants.js";
 import { h, icon } from "../dom.js";
 import { fileSize, fullDate } from "../format.js";
 import { mailFrame } from "./mail-frame.js";
@@ -31,7 +32,7 @@ export function messageCard(message, state, signal) {
 
   function setOpen(isOpen) {
     header.setAttribute("aria-expanded", String(isOpen));
-    details.textContent = isOpen ? recipientLine(message) : message.text.slice(0, PREVIEW_CHARS);
+    details.textContent = isOpen ? recipientLine(message) : message.reply_text.slice(0, PREVIEW_CHARS);
     body.hidden = !isOpen;
 
     // Built once, when first visible: an iframe in a hidden box has no height.
@@ -41,16 +42,31 @@ export function messageCard(message, state, signal) {
   }
 
   function fill() {
-    body.append(
-      message.has_html
-        ? mailFrame(message.key, signal)
-        : h("div", { className: "message-text" }, linkify(message.text)),
-    );
+    const content = h("div", {}, bodyContent(message.has_quote ? HtmlView.REPLY : HtmlView.FULL));
+    body.append(content);
+
+    // Reply first; the quoted original on demand.
+    if (message.has_quote) {
+      const showAll = h("button", { type: "button", className: "message-show-all", onClick: () => {
+        content.replaceChildren(bodyContent(HtmlView.FULL));
+        showAll.remove();
+      } }, "Show complete message");
+      body.append(showAll);
+    }
 
     const files = attachmentLinks(message);
     if (files.length) {
       body.append(h("div", { className: "attachments" }, files));
     }
+  }
+
+  function bodyContent(view) {
+    if (message.has_html) {
+      return mailFrame(message.key, view, signal);
+    }
+
+    const text = view === HtmlView.REPLY ? message.reply_text : message.text;
+    return h("div", { className: "message-text" }, linkify(text));
   }
 
   setOpen(state === MessageState.OPEN);

@@ -25,6 +25,12 @@ export const LabelKind = Object.freeze({
   USER: "user",
 });
 
+// Mirrors HtmlView in types.py.
+export const HtmlView = Object.freeze({
+  FULL: "full",
+  REPLY: "reply",
+});
+
 // Mirrors _MAX_QUERY_CHARS in routes/mail.py.
 export const MAX_QUERY_CHARS = 500;
 

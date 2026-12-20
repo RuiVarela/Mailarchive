@@ -73,6 +73,11 @@
   color-scheme: light;
 }
 
+.message-show-all {
+  margin: 0 var(--space-4) var(--space-3);
+  font-size: var(--font-sm);
+}
+
 .attachments {
   display: flex;
   flex-wrap: wrap;

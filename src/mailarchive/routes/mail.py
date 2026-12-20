@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 
 from mailarchive.routes.user import CurrentUser
 from mailarchive.services import mail
-from mailarchive.types import LabelDict, ThreadDict, ThreadPageDict
+from mailarchive.types import HtmlView, LabelDict, ThreadDict, ThreadPageDict
 
 router = APIRouter(prefix="/api", tags=["mail"])
 
@@ -72,10 +72,10 @@ def get_thread(user: CurrentUser, key: str) -> ThreadDict:
 
 
 @router.get("/messages/{key}/html")
-def get_html(user: CurrentUser, key: str) -> HTMLResponse:
+def get_html(user: CurrentUser, key: str, view: HtmlView = HtmlView.FULL) -> HTMLResponse:
     """Email HTML, locked down for an iframe."""
     with _http_errors():
-        html = mail.get_html(user, key)
+        html = mail.get_html(user, key, view)
 
     return HTMLResponse(html, headers={
         "Content-Security-Policy": _CSP,

@@ -14,12 +14,13 @@ const MEASURE_MS = 200;
 
 const SCROLLBAR_PX = 16;
 
-export function mailFrame(messageKey, signal) {
+// view: HtmlView.
+export function mailFrame(messageKey, view, signal) {
   const frame = h("iframe", {
     className: "message-frame",
     sandbox: SANDBOX,
     title: "Email content",
-    src: htmlUrl(messageKey),
+    src: htmlUrl(messageKey, view),
   });
   const el = h("div", {}, frame);
 

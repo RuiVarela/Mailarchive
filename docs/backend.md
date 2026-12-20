@@ -35,6 +35,7 @@ drivers/   zip, mbox, MIME
 | `drivers/mbox.py` | Split a stream into raw messages |
 | `drivers/mime.py` | Raw message to `Mail` |
 | `drivers/text.py` | Charsets, encoded headers, HTML to text |
+| `drivers/quote.py` | Where the quoted original starts in a reply, text or HTML |
 
 ## User resolution
 
@@ -82,10 +83,12 @@ Measured on 500 MB of synthetic mail (8,341 messages): 7.5 s from `.mbox`, 8.6 s
 | `GET /api/labels` | Names, kind (`system` or `user`), conversation counts | Done |
 | `GET /api/threads?q=&label=&cursor=` | Newest first, 50 per page | Done |
 | `GET /api/threads/{key}` | Emails in a conversation, oldest first | Done |
-| `GET /api/messages/{key}/html` | HTML for an iframe; 404 if the email has none | Done |
+| `GET /api/messages/{key}/html?view=` | HTML for an iframe; `view=reply` drops the quoted original; 404 if the email has none | Done |
 | `GET /api/messages/{key}/attachments/{n}` | Download; `n` is the position in the message's `attachments` | Done |
 | `POST /api/ingest` | Start (202) | Done |
 | `GET /api/ingest/status` | Progress | Done |
+
+Quoted originals: `has_quote` and `reply_text` per email. Markers: Gmail, Outlook, Apple Mail, Thunderbird, Yahoo, Proton classes and ids; in text, "On … wrote:" (also pt, fr, es, de, it, nl), "Original Message", Outlook headers, trailing `>` lines. Forwards (`Fwd:`, `Enc:`…) stay whole.
 
 Mail endpoints return 409 without a usable index, 404 for unknown keys, 400 for a bad cursor. Response shapes: `types.py`.
 

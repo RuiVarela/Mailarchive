@@ -232,6 +232,29 @@ def test_attachments(client: TestClient, tmp_path: Path) -> None:
         assert client.get(f"{url}/{number}", headers=_ANA).status_code == HTTPStatus.NOT_FOUND
 
 
+_QUOTED_TEXT = "Thanks!\n\nOn Mon, Ana wrote:\n> hello"
+
+
+@pytest.mark.parametrize(("subject", "expected"), [("Re: x", "Thanks!"), ("Fwd: x", _QUOTED_TEXT)])
+def test_reply_text(client: TestClient, tmp_path: Path, subject: str, expected: str) -> None:
+    """Forwards stay whole: the original is the point."""
+    _index(tmp_path, "ana", make_mail(1, _QUOTED_TEXT, Subject=subject))
+    message = _first_message(client)
+    assert (message["reply_text"].strip(), message["has_quote"]) == (expected, expected != _QUOTED_TEXT)
+
+
+def test_reply_html(client: TestClient, tmp_path: Path) -> None:
+    html = '<p>Thanks!</p><div class="gmail_quote">hello</div>'
+    _index(tmp_path, "ana", make_mail(1, html, Content_Type="text/html"))
+    message = _first_message(client)
+    assert message["has_quote"]
+
+    url = f"/api/messages/{message['key']}/html"
+    assert "hello" in client.get(url, headers=_ANA).text
+    reply = client.get(url, params={"view": "reply"}, headers=_ANA).text
+    assert "Thanks!" in reply and "hello" not in reply
+
+
 def test_text_mail_has_no_html(client: TestClient, tmp_path: Path) -> None:
     _index(tmp_path, "ana", make_mail(1))
     url = f"/api/messages/{_first_message(client)['key']}/html"

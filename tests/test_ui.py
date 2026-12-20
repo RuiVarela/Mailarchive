@@ -305,6 +305,33 @@ def test_conversation(page: "playwright_api.Page", mail_dir: Path) -> None:
     assert "first body" in (page.locator(".message-text").first.text_content() or "")
 
 
+def test_reply_hides_quote(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Text and HTML: reply only, until "Show complete message"."""
+    _write(
+        mail_dir,
+        make_mail(1, "Thanks!\n\nOn Mon, Ana wrote:\n> hello", Subject="Re: a"),
+        _html('<p>Merci!</p><div class="gmail_quote">bonjour</div>', 2),
+        name="b.mbox",
+    )
+    page.goto("/")
+    _wait_rows(page, 2)
+
+    page.click("text=Re: a")
+    text = page.locator(".message-text")
+    playwright_api.expect(text).to_have_text("Thanks!")
+    page.click(".message-show-all")
+    playwright_api.expect(text).to_contain_text("hello")
+    assert page.locator(".message-show-all").count() == 0
+
+    page.go_back()
+    page.click("text=Mail 2")
+    frame = page.frame_locator(_FRAME)
+    playwright_api.expect(frame.locator("body")).to_contain_text("Merci!")
+    assert "bonjour" not in (frame.locator("body").text_content() or "")
+    page.click(".message-show-all")
+    playwright_api.expect(page.frame_locator(_FRAME).locator("body")).to_contain_text("bonjour")
+
+
 def test_conversation_in_center(page: "playwright_api.Page", mail_dir: Path) -> None:
     """Toolbar and labels stay, also on a direct link; searching goes back to the list."""
     _write(mail_dir, make_mail(1, "needle"), make_mail(2))

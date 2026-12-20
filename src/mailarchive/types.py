@@ -83,6 +83,13 @@ class MailFilter:
     needs_attachment: bool = False
 
 
+class HtmlView(StrEnum):
+    """Part of an email's HTML to serve."""
+
+    FULL = "full"
+    REPLY = "reply"  # Without the quoted original.
+
+
 class LabelKind(StrEnum):
     """Who made a label."""
 
@@ -136,7 +143,9 @@ class MessageDict(TypedDict):
     subject: str
     labels: list[str]
     text: str
+    reply_text: str  # text without the quoted original.
     has_html: bool
+    has_quote: bool  # The body, HTML or text, has a quoted original to hide.
     attachments: list[AttachmentDict]
 
 
