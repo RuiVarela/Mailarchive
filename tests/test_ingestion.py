@@ -186,6 +186,21 @@ def test_zip_and_duplicates(manager: IngestionManager, user: UserContext) -> Non
     assert _query(user, "SELECT name FROM labels") == [("New",)]
 
 
+def test_two_zips(manager: IngestionManager, user: UserContext) -> None:
+    """A multi-part Takeout: each part a complete zip, each part's emails imported."""
+    parts = {"takeout-1-001.zip": (make_mail(1), make_mail(2)), "takeout-1-002.zip": (make_mail(3),)}
+    for name, mails in parts.items():
+        with zipfile.ZipFile(user.source_dir / name, "w") as zf:
+            zf.writestr("Takeout/Mail/All.mbox", make_mbox(*mails))
+
+    status = _ingest(manager, user)
+
+    assert (status["messages"], status["duplicates"], status["error"]) == (3, 0, None)
+    assert _query(user, "SELECT subject FROM messages ORDER BY subject") == [
+        ("Mail 1",), ("Mail 2",), ("Mail 3",)
+    ]
+
+
 def test_conflicting_duplicates_warn(
     manager: IngestionManager, user: UserContext, caplog: pytest.LogCaptureFixture
 ) -> None:

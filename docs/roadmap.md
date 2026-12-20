@@ -44,5 +44,3 @@ Only synthetic mail has been tested. With a real Takeout:
 - `messages` is close to Gmail's count. If far lower, the separator rule in `drivers/mbox.py` may be wrong: it expects a blank line before `From `.
 - `duplicates` is low for a single export. Different emails sharing a `Message-ID` are dropped as duplicates, with a warning.
 - Each file of a multi-part export is a complete zip. `.z01`-style pieces are not supported.
-
-Missing test: two zips in one source folder.
