@@ -2,7 +2,7 @@
 
 Browse and search a Gmail Takeout archive. Self-hosted, read-only.
 
-**Status**: step 5 of 6. Usable; there is no Docker image yet.
+**Status**: all 6 steps done.
 
 ## Setup
 Requires Python 3.12+.
@@ -31,6 +31,30 @@ curl http://localhost:8000/api/ingest/status   # Progress
 curl -X POST http://localhost:8000/api/ingest  # Re-ingest
 curl "http://localhost:8000/api/threads?q=from:ana+report"  # Search
 ```
+
+## Docker
+```bash
+SOURCE_DIR=/path/to/takeout docker compose up -d
+```
+
+Or:
+
+```bash
+docker build -t mailarchive .
+docker run -d --name mailarchive -p 8000:8000 \
+  -v /path/to/takeout:/source:ro \
+  -v mailarchive_data:/data \
+  -e PUID=$(id -u) -e PGID=$(id -g) \
+  mailarchive
+```
+
+| Path | Purpose |
+|---|---|
+| `/source` | Takeout files, read-only |
+| `/data` | Index |
+| `/app/config.json` | `config.example.json` with Docker host and paths; mount your own for labels or an auth proxy |
+
+`PUID`/`PGID`: owner of files written to `/data`. Default `1000`.
 
 ## Test
 ```bash
@@ -84,6 +108,4 @@ Behind an auth proxy:
 
 
 # TODO
-- show cc, bcc if possible
-- expand and contract the replied region of the email
-- check if the user is actually working
+- side panel has a fixed size, it should have a max size instead and normally adapt to the content width

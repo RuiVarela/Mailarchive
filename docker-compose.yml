@@ -1,0 +1,20 @@
+services:
+  mailarchive:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      # Takeout .zip or .mbox files (read-only).
+      - ${SOURCE_DIR:?set SOURCE_DIR to your Takeout folder}:/source:ro
+      # Search index (persistent).
+      - mailarchive_data:/data
+      # Optional: override defaults (labels, auth proxy header).
+      # - ./config.json:/app/config.json:ro
+    environment:
+      # Host user/group that owns /data files.
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    restart: unless-stopped
+
+volumes:
+  mailarchive_data:

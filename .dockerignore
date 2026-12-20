@@ -1,0 +1,19 @@
+# Keep build context small and private: only pyproject, README, config.example.json, src are needed.
+.git
+.gitignore
+.claude
+venv
+.venv
+working_folder
+tests
+docs
+config.json
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+*.egg-info
+build
+dist
+*.mbox
+takeout-*.zip
