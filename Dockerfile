@@ -5,7 +5,8 @@ ARG VERSION=0.1.0
 
 LABEL org.opencontainers.image.title="mailarchive" \
       org.opencontainers.image.description="Self-hosted Gmail Takeout viewer" \
-      org.opencontainers.image.version="${VERSION}"
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.source="https://hub.docker.com/r/ruifilipevarela/mailarchive"
 
 WORKDIR /app
 

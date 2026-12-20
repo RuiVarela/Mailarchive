@@ -63,7 +63,7 @@ takeout-*.zip ─┐
 - Corrupt or encrypted zips raise `ArchiveError`, possibly midway through reading.
 
 **mbox**
-- A message starts at a `From ` line with an mbox date, at file start or after a blank line.
+- A message starts at a `From ` line with an mbox date, at file start or after a blank line. Far fewer messages than Gmail shows: suspect this rule.
 - `>From ` is unescaped. One message in memory at a time.
 
 **MIME**
@@ -76,6 +76,8 @@ takeout-*.zip ─┐
 Measured on 500 MB of synthetic mail (8,341 messages): 7.5 s from `.mbox`, 8.6 s from `.zip`, 48 MB of memory.
 
 Measured on a real 750 MB Takeout: full import 45 s; index 960 MB. A 23-email conversation with 38 MB of attachments: 25 ms.
+
+A real 1.5 GB Takeout: 17,521 messages, 1 duplicate, 908 ignored. Not yet compared with Gmail's count.
 
 ## API
 
@@ -168,3 +170,10 @@ Measured on a 3 GB synthetic mbox in a 2.2 GB zip (38,928 emails): 166 s, 100 MB
 - Remote images always load: the sender can see that, when, and from which address an email was opened.
 - `cid:` images become `data:` URIs.
 - Attachments: `Content-Disposition: attachment`, `nosniff`, always `application/octet-stream`.
+
+## Docker
+`Dockerfile`, `docker-compose.yml`: adapted from the Moments project, without ffmpeg.
+
+- Config: `config.example.json`, rewritten at build: host `0.0.0.0` (the default only accepts local connections), `/source`, `/data`.
+- `/source` read-only, `/data` writable. The entrypoint, written by the Dockerfile, gives `/data` to `PUID`/`PGID` and drops root.
+- Healthcheck reads `/favicon.svg`: `/api/*` needs a user, and `/api/me` starts ingestion.

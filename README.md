@@ -56,6 +56,28 @@ docker run -d --name mailarchive -p 8000:8000 \
 
 `PUID`/`PGID`: owner of files written to `/data`. Default `1000`.
 
+## Publishing (Docker Hub)
+Multi-arch push; the version comes from `pyproject.toml`.
+
+```bash
+docker login
+docker buildx create --name mailarchive-builder --use   # Once
+
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+echo "Version: ${VERSION}"
+
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --build-arg VERSION=${VERSION} \
+  -t ruifilipevarela/mailarchive:${VERSION} -t ruifilipevarela/mailarchive:latest \
+  --push .
+```
+
+Verify:
+
+```bash
+docker buildx imagetools inspect ruifilipevarela/mailarchive:latest   # Lists amd64 + arm64
+```
+
 ## Test
 ```bash
 pytest                  # UI tests need Chrome
@@ -101,7 +123,6 @@ Behind an auth proxy:
 - Leave `default_*` unset, or requests without the header see the default archive.
 
 ## Documentation
-- [Roadmap](docs/roadmap.md): start here to continue the work
 - [Specification](docs/global_spec.md)
 - [Backend](docs/backend.md)
 - [Frontend](docs/frontend.md)

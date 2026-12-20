@@ -2,12 +2,11 @@
 
 Browse and search a Gmail Takeout archive (up to 3 GB).
 
-Progress: [roadmap.md](roadmap.md).
-
 ## Non-goals
 - Sending, editing or deleting mail.
 - Login: left to the proxy.
 - Reading `.tgz` Takeout files.
+- Reading split zips (`.z01` pieces). Each part of a multi-part export must be a complete zip.
 
 ## Users
 A request header names the user. Patterns give their folders.
@@ -45,3 +44,17 @@ Words, `"phrases"`, `word*`, `from:`, `to:`, `subject:`, `label:`, `before:`, `a
 - Conversations, newest first. Gmail labels.
 - Scripts never run. Remote images load when the email is opened, so senders can tell.
 - Attachments are downloaded, never displayed.
+
+## Decisions
+
+| Decision | Reason |
+|---|---|
+| SQLite FTS5, not notmuch | notmuch needs one file per email; Takeout already gives threads and labels |
+| Visible parts in SQLite, not raw emails | Zips cannot be read from an offset; reading never parses. A "View original" would need raw emails back |
+| Full rebuild, no update | Each Takeout is a full export; about 3 min for 3 GB |
+| One ingest thread for all users | Parsing holds the GIL; more threads would not be faster |
+| Trust the user header | Login belongs to the proxy; risk in [README](../README.md#security) |
+| Unknown user gets 403 | Must never see the default user's mail |
+| Package `mailarchive` | `mailbox` would shadow Python's stdlib |
+
+Consequence of rebuilding: the index mirrors the source folder. Remove an old zip and re-ingest, and emails found only there are gone.
