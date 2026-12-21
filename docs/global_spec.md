@@ -12,8 +12,8 @@ Browse and search a Gmail Takeout archive (up to 3 GB).
 A request header names the user. Patterns give their folders.
 
 ```
-Remote-User: ana ─► /source/ana (mail, read-only)
-                 ─► /data/ana   (index, disposable)
+X-Forwarded-User: ana ─► /source/ana (mail, read-only)
+                      ─► /data/ana   (index, disposable)
 ```
 
 | Request | Result |

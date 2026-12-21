@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-HEADER = "Remote-User"
+HEADER = "X-Forwarded-User"
 DEFAULT_USER = "me"
 
 

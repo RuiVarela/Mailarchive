@@ -52,7 +52,7 @@ def test_missing_default_source_fails(default_settings: Settings, tmp_path: Path
 
 def test_unknown_key_fails(default_settings: Settings) -> None:
     with pytest.raises(ValueError, match="user_heder"):
-        Config(**{**default_settings, "user_heder": "Remote-User"})
+        Config(**{**default_settings, "user_heder": "X-Forwarded-User"})
 
 
 def test_ignored_labels(default_settings: Settings) -> None:

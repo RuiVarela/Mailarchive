@@ -2,7 +2,6 @@
 
 Browse and search a Gmail Takeout archive. Self-hosted, read-only.
 
-**Status**: all 6 steps done.
 
 ## Setup
 Requires Python 3.12+.
@@ -91,7 +90,7 @@ Read from `$MAILARCHIVE_CONFIG`, else `./config.json`.
 |---|---|
 | `host` | Listen address (default `127.0.0.1`) |
 | `port` | Default `8000` |
-| `user_header` | Request header naming the user, e.g. `Remote-User` |
+| `user_header` | Request header naming the user, e.g. `X-Forwarded-User` |
 | `source_pattern` | Mail folder, e.g. `/source/{user}` |
 | `data_pattern` | Index folder, e.g. `/data/{user}` |
 | `default_user` | User when the header is absent |
@@ -109,7 +108,7 @@ Behind an auth proxy:
 ```json
 {
   "host": "0.0.0.0",
-  "user_header": "Remote-User",
+  "user_header": "X-Forwarded-User",
   "source_pattern": "/source/{user}",
   "data_pattern": "/data/{user}"
 }
@@ -127,7 +126,3 @@ Behind an auth proxy:
 - [Backend](docs/backend.md)
 - [Frontend](docs/frontend.md)
 
-
-# TODO
-- side panel has a fixed size, it should have a max size instead and normally adapt to the content width
-- confirm multi user support, with header
