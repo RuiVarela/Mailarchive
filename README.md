@@ -94,14 +94,6 @@ docker run -d --name mailarchive -p 8000:8000 \
   mailarchive
 ```
 
-| Path | Purpose |
-|---|---|
-| `/source` | Takeout files, read-only |
-| `/data` | Index |
-| `/app/config.json` | `config.example.json` with Docker host and paths; mount your own for labels or an auth proxy |
-
-`PUID`/`PGID`: owner of files written to `/data`. Default `1000`.
-
 ## Publishing (Docker Hub)
 Multi-arch push; the version comes from `pyproject.toml`.
 
