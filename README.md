@@ -6,7 +6,7 @@ Keep years of mail readable after leaving Gmail, on a low spec machine, with a f
 - Reads Takeout `.zip` and `.mbox` files as they are. No unzipping.
 - Conversations, labels and attachments, as in Gmail.
 - Gmail-style search: `from:`, `label:`, `has:attachment`, `before:`…
-- Multi user support using a request header. Makes it great to integrate wi Nginx Proxy Manager
+- Multi user support using a request header. Great to integrate with Nginx Proxy Manager
 
 This was developed using AI.
 
