@@ -6,10 +6,7 @@ Keep years of mail readable after leaving Gmail, on a low spec machine, with a f
 - Reads Takeout `.zip` and `.mbox` files as they are. No unzipping.
 - Conversations, labels and attachments, as in Gmail.
 - Gmail-style search: `from:`, `label:`, `has:attachment`, `before:`…
-- Replies shown without the quoted original.
-- Scripts never run; remote images load only when an email is opened.
-- Several users behind an auth proxy, each with their own archive.
-- Docker image for `amd64` and `arm64`.
+- Multi user support using a request header. Makes it great to integrate wi Nginx Proxy Manager
 
 This was developed using AI.
 
