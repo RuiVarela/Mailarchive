@@ -31,9 +31,13 @@
   gap: 0 var(--space-4);
   width: 100%;
   padding: var(--space-3) var(--space-4);
-  border: none;
-  border-radius: 0;
-  text-align: left;
+  background: var(--color-bg-secondary);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.message-header:hover {
+  background: var(--color-border);
 }
 
 .message-sender {

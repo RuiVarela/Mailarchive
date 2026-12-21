@@ -305,6 +305,29 @@ def test_conversation(page: "playwright_api.Page", mail_dir: Path) -> None:
     assert "first body" in (page.locator(".message-text").first.text_content() or "")
 
 
+def test_header_text_selectable(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Dragging selects text and keeps the email open; keys still toggle."""
+    _write(mail_dir, make_mail(1, "body", To="bob@x.com"))
+    _open_first(page)
+    text = page.locator(".message-text")
+
+    box = page.locator(".message-details").bounding_box()
+    assert box
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + 1, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] - 1, y, steps=5)
+    page.mouse.up()
+    assert "bob@x.com" in page.evaluate("getSelection().toString()")
+    playwright_api.expect(text).to_be_visible()
+
+    page.focus(".message-header")
+    page.keyboard.press("Enter")
+    playwright_api.expect(text).to_be_hidden()
+    page.keyboard.press(" ")
+    playwright_api.expect(text).to_be_visible()
+
+
 def test_recipients(page: "playwright_api.Page", mail_dir: Path) -> None:
     """Open email lists To, Cc and Bcc."""
     _write(mail_dir, make_mail(1, To="bob@x.com", Cc="eve@x.com", Bcc="ze@x.com"))

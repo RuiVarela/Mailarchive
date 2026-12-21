@@ -11,6 +11,9 @@ const PREVIEW_CHARS = 200;
 const LINK = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])/;
 const IMAGE_TYPE = "image/";
 
+// KeyboardEvent.key values that press a button.
+const PRESS_KEYS = ["Enter", " "];
+
 export const MessageState = Object.freeze({
   OPEN: "open",
   COLLAPSED: "collapsed",
@@ -18,7 +21,14 @@ export const MessageState = Object.freeze({
 
 export function messageCard(message, state, signal) {
   const details = h("span", { className: "message-details" });
-  const header = h("button", { type: "button", className: "message-header", onClick: toggle },
+  // Not a <button>: its text could not be selected.
+  const header = h("div", {
+    role: "button",
+    tabindex: 0,
+    className: "message-header",
+    onClick: toggle,
+    onKeydown: press,
+  },
     h("span", { className: "message-sender" }, message.sender || "Unknown sender"),
     h("time", { className: "message-date" }, fullDate(message.date)),
     details,
@@ -27,6 +37,20 @@ export function messageCard(message, state, signal) {
   const el = h("article", { className: "message" }, header, body);
 
   function toggle() {
+    // A click that ends a text selection is not a toggle.
+    if (!getSelection().isCollapsed) {
+      return;
+    }
+
+    setOpen(body.hidden);
+  }
+
+  function press(event) {
+    if (!PRESS_KEYS.includes(event.key)) {
+      return;
+    }
+
+    event.preventDefault();  // Space would scroll the page.
     setOpen(body.hidden);
   }
 
