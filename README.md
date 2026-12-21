@@ -27,7 +27,7 @@ Mobile:
 
 <img src="docs/screenshots/mobile.png" alt="Mobile conversations" width="300">
 
-Screenshots use synthetic mail.
+
 
 ## Setup
 Requires Python 3.12+.
