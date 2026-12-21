@@ -17,6 +17,7 @@ from mailarchive.drivers.mime import Address, Mail, content_hash, parse_mail
 from mailarchive.drivers.quote import html_cut, is_forward, text_cut
 from mailarchive.storage import schema
 from mailarchive.storage.source import SourceStamp
+from mailarchive.types import ContentType
 
 _TEMP_SUFFIX = ".tmp"
 
@@ -25,6 +26,9 @@ _KEY_LENGTH = 16
 
 # Longer texts are logs or dumps; keep the index small.
 _MAX_BODY_CHARS = 1_000_000
+
+# Collapsed email in a thread: one line.
+PREVIEW_CHARS = 200
 
 
 class BadMailError(Exception):
@@ -158,19 +162,27 @@ class IndexWriter:
         return key in self._ignored_keys
 
     def _add_content(self, message_id: int, mail: Mail) -> None:
-        """Body, quote cuts and attachments: all that reading needs."""
+        """Body, quote cut and attachments: all that reading needs."""
         # Forwards keep their original: it is the point.
         cut = not is_forward(mail.subject)
-        html = mail.html
+        reply_cut = text_cut(mail.text) if cut else None
+
+        # Reply only: "Thanks!", not "Thanks! On Mon, Ana wrote: …".
+        preview = mail.text[:reply_cut].rstrip() if reply_cut else mail.text
+
+        # HTML when there is any: the text is then only for search and preview.
+        if mail.html:
+            content_type, content = ContentType.HTML, mail.html
+            content_cut = html_cut(mail.html) if cut else None
+        else:
+            content_type, content, content_cut = ContentType.TEXT, mail.text, reply_cut
 
         self._db.execute(
             "INSERT INTO bodies VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 message_id, _people(mail.to), _people(mail.cc), _people(mail.bcc),
-                zlib.compress(mail.text.encode()),
-                zlib.compress(html.encode()) if html else None,
-                text_cut(mail.text) if cut else None,
-                html_cut(html) if cut and html else None,
+                content_type, zlib.compress(content.encode()), content_cut,
+                preview[:PREVIEW_CHARS],
             ),
         )
         self._db.executemany(

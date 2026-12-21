@@ -14,7 +14,7 @@ const MEASURE_MS = 200;
 
 const SCROLLBAR_PX = 16;
 
-// view: HtmlView.
+// view: BodyView.
 export function mailFrame(messageKey, view, signal) {
   const frame = h("iframe", {
     className: "message-frame",

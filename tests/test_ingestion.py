@@ -89,9 +89,11 @@ def test_tables(manager: IngestionManager, user: UserContext) -> None:
         "SELECT name, count(*) FROM labels JOIN message_labels ON label_id = id"
         " GROUP BY name ORDER BY name",
     ) == [("Inbox", 2), ("Work", 1)]
-    [(text,)] = _query(user, "SELECT text FROM bodies JOIN messages m ON m.id = message_id"
-                             " WHERE subject = 'Mail 1'")
-    assert zlib.decompress(text).decode().strip() == "férias em março"
+    [(content_type, text)] = _query(
+        user, "SELECT content_type, content FROM bodies JOIN messages m ON m.id = message_id"
+        " WHERE subject = 'Mail 1'",
+    )
+    assert (content_type, zlib.decompress(text).decode().strip()) == ("text", "férias em março")
     assert _query(user, "SELECT name FROM sqlite_master WHERE name = 'raw'") == []
 
 
@@ -359,7 +361,11 @@ def test_failed_first_run_is_not_retried(manager: IngestionManager, user: UserCo
     assert manager.status(user)["status"] == "failed"
 
 
-@pytest.mark.parametrize("damage", ["version", "garbage"])
+# 5: bodies had text and html; uncommitted, but some indexes were built with it.
+_STALE_VERSION = 5
+
+
+@pytest.mark.parametrize("damage", ["version", "stale", "garbage"])
 def test_unusable_index_is_rebuilt(
     manager: IngestionManager, user: UserContext, damage: str
 ) -> None:
@@ -370,6 +376,10 @@ def test_unusable_index_is_rebuilt(
     if damage == "version":
         with closing(sqlite3.connect(path)) as db:
             db.execute("PRAGMA user_version = 999")
+    elif damage == "stale":
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE sources (name TEXT, size INTEGER, mtime INTEGER)")
+            db.execute(f"PRAGMA user_version = {_STALE_VERSION}")
     else:
         path.write_bytes(b"garbage" * 1000)
 

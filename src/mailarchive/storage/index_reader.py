@@ -13,7 +13,7 @@ from typing import Any, Optional, Self
 from mailarchive.drivers.mime import Attachment as Attachment
 from mailarchive.storage import schema
 from mailarchive.storage.source import SourceStamp
-from mailarchive.types import MailFilter, MatchKind, Term
+from mailarchive.types import ContentType, MailFilter, MatchKind, Term
 
 _logger = logging.getLogger(__name__)
 
@@ -63,19 +63,18 @@ class Body:
     to: str  # "Ana <ana@x.com>, bob@x.com"
     cc: str
     bcc: str
-    text: str
-    has_html: bool
-    text_cut: Optional[int]  # Where the quoted original starts; None: no quote.
-    html_cut: Optional[int]
+    preview: str  # Start of the reply.
+    content_type: ContentType
+    has_quote: bool
     attachments: tuple[AttachmentInfo, ...]  # By number.
 
 
 @dataclass(frozen=True)
-class HtmlBody:
-    """An email's HTML, and the images it shows through "cid:"."""
+class Content:
+    """An email's HTML or text, and the images HTML shows through "cid:"."""
 
-    html: Optional[str]  # None: text-only email.
-    cut: Optional[int]
+    content: str
+    cut: Optional[int]  # Where the quoted original starts; None: no quote.
     images: tuple[Attachment, ...]
 
 
@@ -187,7 +186,7 @@ class IndexReader:
         rows = self._db.execute(
             "SELECT m.id, m.key, m.date, m.sender, m.recipients, m.subject,"
             " b.to_people, b.cc_people, b.bcc_people,"
-            " b.text, b.html IS NOT NULL, b.text_cut, b.html_cut"
+            " b.preview, b.content_type, b.cut IS NOT NULL"
             " FROM messages m JOIN bodies b ON b.message_id = m.id"
             " WHERE m.thread_id = ? ORDER BY m.date IS NULL, m.date, m.id",
             (thread_id,),
@@ -198,39 +197,40 @@ class IndexReader:
             MessageRow(
                 message_key, date, sender, recipients, title, self._message_labels(id_),
                 Body(
-                    to, cc, bcc, zlib.decompress(text).decode(), bool(has_html), text_cut, html_cut,
+                    to, cc, bcc, preview, ContentType(content_type), bool(has_quote),
                     tuple(files.get(id_, [])),
                 ),
             )
             for (
                 id_, message_key, date, sender, recipients, title,
-                to, cc, bcc, text, has_html, text_cut, html_cut,
+                to, cc, bcc, preview, content_type, has_quote,
             ) in rows
         ]
 
-    def html(self, key: str) -> Optional[HtmlBody]:
-        """One email's HTML; None if the email is unknown."""
+    def content(self, key: str, content_type: ContentType) -> Optional[Content]:
+        """One email's content; None if unknown or of another type."""
         found = self._db.execute(
-            "SELECT id, html, html_cut FROM messages JOIN bodies ON id = message_id"
-            " WHERE key = ?",
-            (key,),
+            "SELECT id, content, cut FROM messages JOIN bodies ON id = message_id"
+            " WHERE key = ? AND content_type = ?",
+            (key, content_type),
         ).fetchone()
         if found is None:
             return None
 
-        message_id, html, cut = found
-        if html is None:
-            return HtmlBody(None, None, ())
+        message_id, content, cut = found
+        images = self._images(message_id) if content_type == ContentType.HTML else ()
+        return Content(zlib.decompress(content).decode(), cut, images)
 
+    def _images(self, message_id: int) -> tuple[Attachment, ...]:
+        """Inline images that HTML shows through "cid:"."""
         rows = self._db.execute(
             "SELECT name, content_type, data, content_id FROM attachments"
             " WHERE message_id = ? AND is_inline AND content_id IS NOT NULL",
             (message_id,),
         )
-        images = tuple(
+        return tuple(
             Attachment(name, kind, data, content_id, True) for name, kind, data, content_id in rows
         )
-        return HtmlBody(zlib.decompress(html).decode(), cut, images)
 
     def attachment(self, key: str, number: int) -> Optional[Attachment]:
         """One attachment by position; None if unknown."""

@@ -1,12 +1,10 @@
 /* One email: header, and on demand its body and attachments. */
 
-import { attachmentUrl } from "../api.js";
-import { HtmlView } from "../constants.js";
-import { h, icon } from "../dom.js";
+import { attachmentUrl, getText } from "../api.js";
+import { BodyView, ContentType } from "../constants.js";
+import { errorBox, h, icon } from "../dom.js";
 import { fileSize, fullDate } from "../format.js";
 import { mailFrame } from "./mail-frame.js";
-
-const PREVIEW_CHARS = 200;
 
 const LINK = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])/;
 const IMAGE_TYPE = "image/";
@@ -56,7 +54,7 @@ export function messageCard(message, state, signal) {
 
   function setOpen(isOpen) {
     header.setAttribute("aria-expanded", String(isOpen));
-    details.textContent = isOpen ? recipientLine(message) : message.reply_text.slice(0, PREVIEW_CHARS);
+    details.textContent = isOpen ? recipientLine(message) : message.preview;
     body.hidden = !isOpen;
 
     // Built once, when first visible: an iframe in a hidden box has no height.
@@ -66,13 +64,13 @@ export function messageCard(message, state, signal) {
   }
 
   function fill() {
-    const content = h("div", {}, bodyContent(message.has_quote ? HtmlView.REPLY : HtmlView.FULL));
+    const content = h("div", {}, bodyContent(message.has_quote ? BodyView.REPLY : BodyView.FULL));
     body.append(content);
 
     // Reply first; the quoted original on demand.
     if (message.has_quote) {
       const showAll = h("button", { type: "button", className: "message-show-all", onClick: () => {
-        content.replaceChildren(bodyContent(HtmlView.FULL));
+        content.replaceChildren(bodyContent(BodyView.FULL));
         showAll.remove();
       } }, "Show complete message");
       body.append(showAll);
@@ -85,12 +83,25 @@ export function messageCard(message, state, signal) {
   }
 
   function bodyContent(view) {
-    if (message.has_html) {
+    if (message.content_type === ContentType.HTML) {
       return mailFrame(message.key, view, signal);
     }
 
-    const text = view === HtmlView.REPLY ? message.reply_text : message.text;
-    return h("div", { className: "message-text" }, linkify(text));
+    const el = h("div", { className: "message-text" });
+    loadText(el, view);
+    return el;
+  }
+
+  // Not in the thread: a long thread would repeat its history in every email.
+  async function loadText(el, view) {
+    try {
+      el.replaceChildren(...linkify(await getText(message.key, view, signal)));
+    } catch (error) {
+      if (signal.aborted) {
+        return;
+      }
+      el.replaceChildren(errorBox(error.message, () => loadText(el, view)));
+    }
   }
 
   setOpen(state === MessageState.OPEN);

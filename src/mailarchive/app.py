@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 from starlette.types import Scope
@@ -13,6 +14,9 @@ from mailarchive.routes import ingest, mail, user
 from mailarchive.services.ingestion import IngestionManager
 
 _STATIC_DIR = Path(__file__).parent / "static"
+
+# Smaller bodies gain nothing from compression.
+_GZIP_MIN_BYTES = 1000
 
 _STATIC_HEADERS = {
     # Revalidate on every load, or browsers miss new versions.
@@ -43,6 +47,9 @@ def create_app(config: Config) -> FastAPI:
     app = FastAPI(title="Mailarchive", lifespan=_lifespan)
     app.state.config = config
     app.state.ingestion = IngestionManager(config.ignored_labels, config.stripped_labels)
+
+    # Thread lists and emails compress about 5x.
+    app.add_middleware(GZipMiddleware, minimum_size=_GZIP_MIN_BYTES)
 
     app.include_router(user.router)
     app.include_router(ingest.router)

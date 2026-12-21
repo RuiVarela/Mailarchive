@@ -2,6 +2,7 @@
 import base64
 import email
 import random
+import zlib
 from email.message import EmailMessage
 from http import HTTPStatus
 from pathlib import Path
@@ -15,6 +16,7 @@ from mailarchive.config import Config
 from mailarchive.drivers import mime
 from mailarchive.services import mail as mail_service
 from mailarchive.storage import source
+from mailarchive.storage import index_writer
 from mailarchive.storage.index_writer import IndexWriter
 from mailarchive.types import UserContext
 from tests.conftest import HEADER, make_mail
@@ -87,6 +89,14 @@ def _threads(client: TestClient, **params: str) -> Any:
 
 def _subjects(client: TestClient, query: str) -> list[str]:
     return [thread["subject"] for thread in _threads(client, q=query)["threads"]]
+
+
+def _all_messages(client: TestClient) -> list[Any]:
+    return [
+        message
+        for thread in _threads(client)["threads"]
+        for message in client.get(f"/api/threads/{thread['key']}", headers=_ANA).json()["messages"]
+    ]
 
 
 def _first_message(client: TestClient) -> Any:
@@ -218,12 +228,58 @@ def test_thread(client: TestClient, tmp_path: Path) -> None:
     thread = client.get(f"/api/threads/{summary['key']}", headers=_ANA).json()
 
     assert thread["subject"] == "Mail 1"
-    assert [message["text"].strip() for message in thread["messages"]] == ["first", "reply"]
+    assert [message["preview"].strip() for message in thread["messages"]] == ["first", "reply"]
     first = thread["messages"][0]
     assert (first["sender"], first["to"], first["cc"], first["bcc"]) == (
         "ana@x.com", "bob@x.com", "eve@x.com", "Zé <ze@x.com>",
     )
-    assert (first["labels"], first["has_html"], first["attachments"]) == (["Work"], False, [])
+    assert (first["labels"], first["content_type"], first["attachments"]) == (["Work"], "text", [])
+
+
+def test_thread_has_no_bodies(client: TestClient, tmp_path: Path) -> None:
+    """Bodies load on demand: long threads stay small. Preview only."""
+    _index(
+        tmp_path, "ana", make_mail(1, "word " * 1000, Date=_day(1)),
+        make_mail(2, "<p>x</p>", Content_Type="text/html", References="<1@x>", Date=_day(2)),
+    )
+    [summary] = _threads(client)["threads"]
+    response = client.get(f"/api/threads/{summary['key']}", headers=_ANA)
+    first, second = response.json()["messages"]
+
+    assert len(first["preview"]) == index_writer.PREVIEW_CHARS
+    assert (first["content_type"], second["content_type"]) == ("text", "html")
+    assert not {"text", "reply_text", "has_html"} & first.keys()
+
+    # Large responses compress.
+    text = client.get(f"/api/messages/{first['key']}/text", headers=_ANA)
+    assert text.headers["Content-Encoding"] == "gzip"
+
+
+def test_thread_reads_no_body(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preview stored at import: a thread never decompresses its bodies."""
+    _index(tmp_path, "ana", make_mail(1, "hello"))
+    [summary] = _threads(client)["threads"]
+
+    def decompress(data: bytes) -> bytes:
+        raise AssertionError("Body decompressed")
+
+    monkeypatch.setattr(zlib, "decompress", decompress)
+    thread = client.get(f"/api/threads/{summary['key']}", headers=_ANA).json()
+    assert thread["messages"][0]["preview"].strip() == "hello"
+
+
+def test_text(client: TestClient, tmp_path: Path) -> None:
+    _index(tmp_path, "ana", make_mail(1, _QUOTED_TEXT, Subject="Re: x"))
+    url = f"/api/messages/{_first_message(client)['key']}/text"
+
+    full = client.get(url, headers=_ANA)
+    assert full.text.strip() == _QUOTED_TEXT
+    assert full.headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert full.headers["X-Content-Type-Options"] == "nosniff"
+    assert client.get(f"{url}?view=reply", headers=_ANA).text == "Thanks!"
+    assert client.get("/api/messages/nope/text", headers=_ANA).status_code == HTTPStatus.NOT_FOUND
 
 
 def test_html(client: TestClient, tmp_path: Path) -> None:
@@ -267,7 +323,19 @@ def test_reply_text(client: TestClient, tmp_path: Path, subject: str, expected: 
     """Forwards stay whole: the original is the point."""
     _index(tmp_path, "ana", make_mail(1, _QUOTED_TEXT, Subject=subject))
     message = _first_message(client)
-    assert (message["reply_text"].strip(), message["has_quote"]) == (expected, expected != _QUOTED_TEXT)
+    reply = client.get(f"/api/messages/{message['key']}/text?view=reply", headers=_ANA).text
+    assert (reply.strip(), message["has_quote"]) == (expected, expected != _QUOTED_TEXT)
+
+
+def test_one_content_type(client: TestClient, tmp_path: Path) -> None:
+    """An email is HTML or text, never both."""
+    _index(tmp_path, "ana", make_mail(1, "<p>x</p>", Content_Type="text/html"), make_mail(2, "x"))
+    keys = {message["content_type"]: message["key"] for message in _all_messages(client)}
+
+    for content_type, other in (("html", "text"), ("text", "html")):
+        url = f"/api/messages/{keys[content_type]}"
+        assert client.get(f"{url}/{content_type}", headers=_ANA).status_code == HTTPStatus.OK
+        assert client.get(f"{url}/{other}", headers=_ANA).status_code == HTTPStatus.NOT_FOUND
 
 
 def test_reply_html(client: TestClient, tmp_path: Path) -> None:

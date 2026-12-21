@@ -8,12 +8,16 @@ export class ApiError extends Error {
   }
 }
 
-async function request(url, options = {}) {
+async function send(url, options) {
   const resp = await fetch(url, options);
   if (!resp.ok) {
     throw new ApiError(`${resp.status} ${resp.statusText}`, resp.status);
   }
-  return resp.json();
+  return resp;
+}
+
+async function request(url, options = {}) {
+  return (await send(url, options)).json();
 }
 
 // Also starts the first ingestion server-side when there is no index.
@@ -45,7 +49,13 @@ export function getIngestStatus(signal) {
   return request("/api/ingest/status", { signal });
 }
 
-// view: HtmlView.
+// view: BodyView.
+export async function getText(messageKey, view, signal) {
+  const url = `/api/messages/${encodeURIComponent(messageKey)}/text?view=${view}`;
+  return (await send(url, { signal })).text();
+}
+
+// view: BodyView.
 export function htmlUrl(messageKey, view) {
   return `/api/messages/${encodeURIComponent(messageKey)}/html?view=${view}`;
 }

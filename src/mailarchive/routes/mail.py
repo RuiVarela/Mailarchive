@@ -6,11 +6,11 @@ from typing import Annotated, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from mailarchive.routes.user import CurrentUser
 from mailarchive.services import mail
-from mailarchive.types import HtmlView, LabelDict, ThreadDict, ThreadPageDict
+from mailarchive.types import BodyView, LabelDict, ThreadDict, ThreadPageDict
 
 router = APIRouter(prefix="/api", tags=["mail"])
 
@@ -71,8 +71,17 @@ def get_thread(user: CurrentUser, key: str) -> ThreadDict:
         return mail.get_thread(user, key)
 
 
+@router.get("/messages/{key}/text")
+def get_text(user: CurrentUser, key: str, view: BodyView = BodyView.FULL) -> PlainTextResponse:
+    """Email text; the page shows it as text only."""
+    with _http_errors():
+        text = mail.get_text(user, key, view)
+
+    return PlainTextResponse(text, headers=_NO_SNIFF)
+
+
 @router.get("/messages/{key}/html")
-def get_html(user: CurrentUser, key: str, view: HtmlView = HtmlView.FULL) -> HTMLResponse:
+def get_html(user: CurrentUser, key: str, view: BodyView = BodyView.FULL) -> HTMLResponse:
     """Email HTML, locked down for an iframe."""
     with _http_errors():
         html = mail.get_html(user, key, view)

@@ -22,11 +22,11 @@ drivers/   zip, mbox, MIME
 | `types.py` | `UserContext`, enums, response shapes |
 | `routes/user.py` | `CurrentUser` dependency, `GET /api/me` |
 | `routes/ingest.py` | Start, progress |
-| `routes/mail.py` | Labels, conversations, HTML, attachments |
+| `routes/mail.py` | Labels, conversations, text, HTML, attachments |
 | `services/users.py` | Header to `UserContext` |
 | `services/ingestion.py` | Background jobs, index state |
 | `services/search.py` | Query text to `MailFilter` |
-| `services/mail.py` | Pages, conversations, HTML, attachments |
+| `services/mail.py` | Pages, conversations, text, HTML, attachments |
 | `storage/source.py` | Find source files, stream raw emails |
 | `storage/schema.py` | Tables, schema version |
 | `storage/index_writer.py` | Build and swap the index |
@@ -86,13 +86,16 @@ A real 1.5 GB Takeout: 17,521 messages, 1 duplicate, 908 ignored. Not yet compar
 | `GET /api/me` | `{"user": "ana", "has_index": true, "source_changed": false}` | Done |
 | `GET /api/labels` | Names, kind (`system` or `user`), conversation counts | Done |
 | `GET /api/threads?q=&label=&cursor=` | Newest first, 50 per page | Done |
-| `GET /api/threads/{key}` | Emails in a conversation, oldest first | Done |
-| `GET /api/messages/{key}/html?view=` | HTML for an iframe; `view=reply` drops the quoted original; 404 if the email has none | Done |
+| `GET /api/threads/{key}` | Emails in a conversation, oldest first. No bodies: `preview` (200 chars) and `content_type` (`html` or `text`) | Done |
+| `GET /api/messages/{key}/text?view=` | Plain text; `view=reply` drops the quoted original; 404 for HTML emails | Done |
+| `GET /api/messages/{key}/html?view=` | HTML for an iframe; `view=reply` drops the quoted original; 404 for text emails | Done |
 | `GET /api/messages/{key}/attachments/{n}` | Download; `n` is the position in the message's `attachments` | Done |
 | `POST /api/ingest` | Start (202) | Done |
 | `GET /api/ingest/status` | Progress | Done |
 
-Quoted originals: `has_quote` and `reply_text` per email, from cuts found at import. Markers: Gmail, Outlook, Apple Mail, Thunderbird, Yahoo, Proton classes and ids; in text, "On … wrote:" (also pt, fr, es, de, it, nl), "Original Message", Outlook headers, trailing `>` lines. Forwards (`Fwd:`, `Enc:`…) stay whole.
+Bodies load on demand: a long thread repeats its history in every email. Responses over 1000 bytes are gzipped.
+
+Quoted originals: `has_quote` per email, `view=reply` on its body, from cuts found at import. Markers: Gmail, Outlook, Apple Mail, Thunderbird, Yahoo, Proton classes and ids; in text, "On … wrote:" (also pt, fr, es, de, it, nl), "Original Message", Outlook headers, trailing `>` lines. Forwards (`Fwd:`, `Enc:`…) stay whole.
 
 Mail endpoints return 409 without a usable index, 404 for unknown keys, 400 for a bad cursor. Response shapes: `types.py`.
 
@@ -119,7 +122,7 @@ One SQLite file per user: `<data_dir>/index.db`. Import extracts what the user s
 | Table | One row per | Columns |
 |---|---|---|
 | `messages` | Email | `id, key, thread_id, date, sender, recipients, subject, has_attachment, content_hash` |
-| `bodies` | Email | `message_id, to_people, cc_people, bcc_people, text, html` (zlib), `text_cut, html_cut` (index where the quoted original starts) |
+| `bodies` | Email | `message_id, to_people, cc_people, bcc_people`, `content_type` (`html` if the email has any, else `text`), `content` (zlib), `cut` (index where the quoted original starts), `preview` (start of the reply, 200 chars) |
 | `attachments` | Attachment | `message_id, number, name, content_type, content_id, is_inline, size, data` |
 | `search` (FTS5) | Email | `subject, people, body, attachment_names`; `rowid` = `messages.id` |
 | `threads` | Conversation | `id, key, subject, last_date, count` |

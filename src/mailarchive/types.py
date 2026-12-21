@@ -83,11 +83,18 @@ class MailFilter:
     needs_attachment: bool = False
 
 
-class HtmlView(StrEnum):
-    """Part of an email's HTML to serve."""
+class BodyView(StrEnum):
+    """Part of an email's body to serve."""
 
     FULL = "full"
     REPLY = "reply"  # Without the quoted original.
+
+
+class ContentType(StrEnum):
+    """How an email's body is shown."""
+
+    HTML = "html"  # GET /api/messages/{key}/html, in a sandboxed iframe.
+    TEXT = "text"  # GET /api/messages/{key}/text.
 
 
 class LabelKind(StrEnum):
@@ -144,9 +151,8 @@ class MessageDict(TypedDict):
     bcc: str
     subject: str
     labels: list[str]
-    text: str
-    reply_text: str  # text without the quoted original.
-    has_html: bool
+    preview: str  # Start of the reply. Bodies load on demand: threads stay small.
+    content_type: ContentType
     has_quote: bool  # The body, HTML or text, has a quoted original to hide.
     attachments: list[AttachmentDict]
 

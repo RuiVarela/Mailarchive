@@ -11,7 +11,7 @@ What the user sees, extracted at import: reading never parses an email.
 from pathlib import Path
 
 # Bump on any change to tables or their content: old indexes get rebuilt.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 6
 
 _INDEX_FILE = "index.db"
 
@@ -42,18 +42,20 @@ CREATE TABLE messages (
     content_hash   TEXT NOT NULL  -- Tells duplicates from conflicts.
 );
 
--- Apart, so that lists never load them. Text and HTML: zlib.
--- Cuts: string index where the quoted original starts; NULL: none.
+-- Apart, so that lists never load them.
+-- Content: HTML if the email has any, else text (content_type). zlib.
+-- Cut: string index where the quoted original starts; NULL: none.
 -- People: "Ana <ana@x.com>, bob@x.com"; messages.recipients joins all three.
+-- Preview: start of the reply, so that threads never load the content.
 CREATE TABLE bodies (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id),
     to_people  TEXT NOT NULL,
     cc_people  TEXT NOT NULL,
     bcc_people TEXT NOT NULL,
-    text       BLOB NOT NULL,
-    html       BLOB,
-    text_cut   INTEGER,
-    html_cut   INTEGER
+    content_type TEXT NOT NULL,
+    content      BLOB NOT NULL,
+    cut          INTEGER,
+    preview      TEXT NOT NULL
 );
 
 -- number: position in the email, the attachment's address.

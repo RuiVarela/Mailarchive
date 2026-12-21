@@ -297,12 +297,12 @@ def test_conversation(page: "playwright_api.Page", mail_dir: Path) -> None:
     _open_first(page)
 
     assert page.text_content(".thread-title") == evil
-    assert evil in (page.text_content(".message-text") or "")
+    playwright_api.expect(page.locator(".message-text")).to_contain_text(evil)
     assert page.get_attribute(".message-text a", "href") == "https://x.com/a"
     assert page.locator(".message-text").count() == 1
 
     page.locator(".message-header").first.click()
-    assert "first body" in (page.locator(".message-text").first.text_content() or "")
+    playwright_api.expect(page.locator(".message-text").first).to_contain_text("first body")
 
 
 def test_header_text_selectable(page: "playwright_api.Page", mail_dir: Path) -> None:

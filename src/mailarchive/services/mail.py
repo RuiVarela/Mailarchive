@@ -14,7 +14,8 @@ from mailarchive.storage.index_reader import (
 )
 from mailarchive.storage.index_reader import NoIndexError as NoIndexError
 from mailarchive.types import (
-    HtmlView,
+    BodyView,
+    ContentType,
     LabelDict,
     LabelKind,
     MessageDict,
@@ -99,17 +100,25 @@ def get_thread(user: UserContext, key: str) -> ThreadDict:
     return {"key": key, "subject": subject, "messages": [_message(row) for row in rows]}
 
 
-def get_html(user: UserContext, key: str, view: HtmlView) -> str:
-    """Untrusted HTML: serve only under a strict CSP. Raises NotFoundError."""
+def get_text(user: UserContext, key: str, view: BodyView) -> str:
+    """Plain text: show only as text. Raises NotFoundError."""
     with IndexReader(user.data_dir) as reader:
-        body = reader.html(key)
+        body = reader.content(key, ContentType.TEXT)
 
     if body is None:
-        raise NotFoundError("Unknown email")
-    if not body.html:
-        raise NotFoundError("Email has no HTML")
+        raise NotFoundError("Unknown text email")
+    return _reply(body.content, body.cut) if view == BodyView.REPLY else body.content
 
-    html = body.html[:body.cut] if view == HtmlView.REPLY and body.cut else body.html
+
+def get_html(user: UserContext, key: str, view: BodyView) -> str:
+    """Untrusted HTML: serve only under a strict CSP. Raises NotFoundError."""
+    with IndexReader(user.data_dir) as reader:
+        body = reader.content(key, ContentType.HTML)
+
+    if body is None:
+        raise NotFoundError("Unknown HTML email")
+
+    html = body.content[:body.cut] if view == BodyView.REPLY and body.cut else body.content
     return _HTML_START + _embed_images(html, body.images)
 
 
@@ -165,8 +174,6 @@ def _summary(row: ThreadRow) -> ThreadSummaryDict:
 
 def _message(row: MessageRow) -> MessageDict:
     body = row.body
-    cut = body.html_cut if body.has_html else body.text_cut
-    reply = body.text[:body.text_cut].rstrip() if body.text_cut else body.text
 
     return {
         "key": row.key,
@@ -177,10 +184,9 @@ def _message(row: MessageRow) -> MessageDict:
         "bcc": body.bcc,
         "subject": row.subject,
         "labels": list(row.labels),
-        "text": body.text,
-        "reply_text": reply,
-        "has_html": body.has_html,
-        "has_quote": cut is not None,
+        "preview": body.preview,
+        "content_type": body.content_type,
+        "has_quote": body.has_quote,
         "attachments": [
             {
                 "name": item.name,
@@ -191,6 +197,11 @@ def _message(row: MessageRow) -> MessageDict:
             for item in body.attachments
         ],
     }
+
+
+def _reply(text: str, cut: Optional[int]) -> str:
+    """Text without the quoted original."""
+    return text[:cut].rstrip() if cut else text
 
 
 def _format_cursor(position: ThreadPosition) -> str:
