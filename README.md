@@ -1,7 +1,36 @@
 # Mailarchive
 
-Browse and search a Gmail Takeout archive. Self-hosted, read-only.
+Browse and search a Gmail Takeout archive. Self-hosted, read-only.  
+Keep years of mail readable after leaving Gmail, on a low spec machine, with a familiar UI.
 
+- Reads Takeout `.zip` and `.mbox` files as they are. No unzipping.
+- Conversations, labels and attachments, as in Gmail.
+- Gmail-style search: `from:`, `label:`, `has:attachment`, `before:`…
+- Replies shown without the quoted original.
+- Scripts never run; remote images load only when an email is opened.
+- Several users behind an auth proxy, each with their own archive.
+- Docker image for `amd64` and `arm64`.
+
+This was developed using AI.
+
+## Screenshots
+Conversations, newest first, with Gmail labels:
+
+![Conversations](docs/screenshots/threads.png)
+
+Conversation, quoted originals hidden, attachments below:
+
+![Conversation](docs/screenshots/thread.png)
+
+Search with operators:
+
+![Search](docs/screenshots/search.png)
+
+Mobile:
+
+<img src="docs/screenshots/mobile.png" alt="Mobile conversations" width="300">
+
+Screenshots use synthetic mail.
 
 ## Setup
 Requires Python 3.12+.
