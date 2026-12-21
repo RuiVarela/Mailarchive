@@ -47,6 +47,10 @@ function fit(frame) {
   const parent = frame.parentElement;
   if (!root || !parent) return;
 
+  // Frame is as tall as the email: the page scrolls, never the email.
+  // e.g. body { height: 100% } plus margins outgrows any frame height.
+  root.style.overflowY = "hidden";
+
   // Measure from 0, or the height could only grow. Parent keeps its size
   // meanwhile, or the page would scroll.
   parent.style.minHeight = `${parent.offsetHeight}px`;

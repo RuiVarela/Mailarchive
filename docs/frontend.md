@@ -42,6 +42,7 @@ Shown in an iframe with `sandbox="allow-same-origin allow-popups allow-popups-to
 
 - No `allow-scripts`: scripts cannot run.
 - `allow-same-origin` lets the page measure the iframe height.
+- Iframe as tall as the email; vertical scroll inside it is hidden.
 - Links open in a new tab, without referrer.
 - Background is always white, also in dark mode: emails assume it.
 - The server adds a default sans-serif font; the email's own styles override it.

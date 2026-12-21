@@ -424,6 +424,19 @@ def test_email_has_no_inner_scroll(page: "playwright_api.Page", mail_dir: Path) 
     page.wait_for_function(fits)
 
 
+def test_email_full_height_no_scroll(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Body at 100% height plus margins: taller than any frame."""
+    _write(mail_dir, _html('<html style="height: 100%"><body style="height: 100%"><div style="height: 1000px"></div></body></html>'))
+    page.set_viewport_size(_PHONE)
+    _open_first(page)
+    page.wait_for_function(f"() => document.querySelector('{_FRAME}').clientHeight > 1000")
+
+    page.hover(_FRAME)
+    page.mouse.wheel(0, 100)
+    page.wait_for_timeout(_SETTLE_MS)
+    assert page.evaluate(f"document.querySelector('{_FRAME}').contentWindow.scrollY") == 0
+
+
 def test_links_open_a_new_tab(page: "playwright_api.Page", mail_dir: Path) -> None:
     page.context.route(f"{_SPY}**", lambda route: route.fulfill(body="ok"))
     _write(mail_dir, _html(f'<a href="{_SPY}page">link</a>'))
