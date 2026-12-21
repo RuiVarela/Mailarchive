@@ -28,7 +28,6 @@ Mobile:
 <img src="docs/screenshots/mobile.png" alt="Mobile conversations" width="300">
 
 
-
 ## Setup
 Requires Python 3.12+.
 
@@ -41,30 +40,52 @@ mkdir -p working_folder/source/me   # Takeout .zip or .mbox files go here
 cp config.example.json config.json
 ```
 
+## Configuration
+Read from `$MAILARCHIVE_CONFIG`, else `./config.json`.
+
+| Key | Purpose |
+|---|---|
+| `host` | Listen address (default `127.0.0.1`) |
+| `port` | Default `8000` |
+| `user_header` | Request header naming the user, e.g. `X-Forwarded-User` |
+| `source_pattern` | Mail folder, e.g. `/source/{user}` |
+| `data_pattern` | Index folder, e.g. `/data/{user}` |
+| `default_user` | User when the header is absent |
+| `default_source_dir` | Their mail folder; must exist |
+| `default_data_dir` | Their index folder |
+| `ignored_labels` | Emails with any of these labels are not imported, e.g. `["Spam", "Trash"]`. Full names, any case. All users |
+| `stripped_labels` | Labels removed from emails, which are still imported, e.g. `["Opened"]`. Full names, any case. All users |
+
+Set the header group (`user_header` and patterns), the `default_*` group, or both. A partial group stops startup.
+
+After changing `ignored_labels` or `stripped_labels`, restart and re-ingest: `curl -X POST http://localhost:8000/api/ingest`.
+
+Behind an auth proxy:
+```json
+{
+  "host": "0.0.0.0",
+  "user_header": "X-Forwarded-User",
+  "source_pattern": "/source/{user}",
+  "data_pattern": "/data/{user}"
+}
+```
+
+## Security
+**The user header is trusted as is.** Anyone who reaches the app directly can read any archive.
+- Make the app reachable only through the proxy.
+- The proxy must overwrite the header sent by clients.
+- Leave `default_*` unset, or requests without the header see the default archive.
+
 ## Run
 ```bash
+
 python -m mailarchive
-```
+# Open <http://localhost:8000>. The first visit starts ingestion.
 
-Open <http://localhost:8000>. The first visit starts ingestion.
-
-Or use the API:
-
-```bash
-curl http://localhost:8000/api/me              # First call starts ingestion
-curl http://localhost:8000/api/ingest/status   # Progress
-curl -X POST http://localhost:8000/api/ingest  # Re-ingest
-curl "http://localhost:8000/api/threads?q=from:ana+report"  # Search
-```
-
-## Docker
-```bash
+# Docker Compose
 SOURCE_DIR=/path/to/takeout docker compose up -d
-```
 
-Or:
-
-```bash
+# Docker
 docker build -t mailarchive .
 docker run -d --name mailarchive -p 8000:8000 \
   -v /path/to/takeout:/source:ro \
@@ -109,43 +130,6 @@ pytest                  # UI tests need Chrome
 mypy --strict src tests
 ```
 
-## Configuration
-Read from `$MAILARCHIVE_CONFIG`, else `./config.json`.
-
-| Key | Purpose |
-|---|---|
-| `host` | Listen address (default `127.0.0.1`) |
-| `port` | Default `8000` |
-| `user_header` | Request header naming the user, e.g. `X-Forwarded-User` |
-| `source_pattern` | Mail folder, e.g. `/source/{user}` |
-| `data_pattern` | Index folder, e.g. `/data/{user}` |
-| `default_user` | User when the header is absent |
-| `default_source_dir` | Their mail folder; must exist |
-| `default_data_dir` | Their index folder |
-| `ignored_labels` | Emails with any of these labels are not imported, e.g. `["Spam", "Trash"]`. Full names, any case. All users |
-| `stripped_labels` | Labels removed from emails, which are still imported, e.g. `["Opened"]`. Full names, any case. All users |
-
-Set the header group (`user_header` and patterns), the `default_*` group, or both. A partial group stops startup.
-
-After changing `ignored_labels` or `stripped_labels`, restart and re-ingest: `curl -X POST http://localhost:8000/api/ingest`.
-
-Behind an auth proxy:
-
-```json
-{
-  "host": "0.0.0.0",
-  "user_header": "X-Forwarded-User",
-  "source_pattern": "/source/{user}",
-  "data_pattern": "/data/{user}"
-}
-```
-
-## Security
-**The user header is trusted as is.** Anyone who reaches the app directly can read any archive.
-
-- Make the app reachable only through the proxy.
-- The proxy must overwrite the header sent by clients.
-- Leave `default_*` unset, or requests without the header see the default archive.
 
 ## Documentation
 - [Specification](docs/global_spec.md)
