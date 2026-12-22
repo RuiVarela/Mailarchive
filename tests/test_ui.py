@@ -29,9 +29,17 @@ _SETTLE_MS = 500  # Time for an unwanted request to show up.
 _MIN_WIDTH_SHARE = 0.9  # Of the center pane, after padding.
 
 _PHONE: "playwright_api.ViewportSize" = {"width": 390, "height": 800}
+# Pixel 10: screen taller than the page, the rest is browser bars.
+_PIXEL_SCREEN: "playwright_api.ViewportSize" = {"width": 360, "height": 808}
+_SHORT_PHONE: "playwright_api.ViewportSize" = {"width": 360, "height": 500}
 _SPY = "http://spy.test/"
 _ROW = ".thread-row"
 _FRAME = ".message-frame"
+
+# Body endpoints, and the row of an email using each.
+_BODY_TEXT = "text"
+_BODY_HTML = "html"
+_ROW_TEXT = {_BODY_TEXT: "text=Re: a", _BODY_HTML: "text=Mail 2"}
 
 
 @pytest.fixture
@@ -175,6 +183,33 @@ def test_search_help(page: "playwright_api.Page", mail_dir: Path) -> None:
 
     page.keyboard.press("Escape")
     playwright_api.expect(panel).to_be_hidden()
+
+
+def test_phone_search_help_fits(
+    browser: "playwright_api.Browser", base_url: str, mail_dir: Path
+) -> None:
+    """Short phone screen: panel inside the viewport, Close reachable.
+
+    Emulation has no browser bars, so this cannot catch vh vs dvh.
+    """
+    _write(mail_dir, make_mail(1))
+    context = browser.new_context(
+        base_url=base_url, viewport=_SHORT_PHONE, screen=_PIXEL_SCREEN,
+        is_mobile=True, has_touch=True, device_scale_factor=3,
+    )
+    page = context.new_page()
+    page.goto("/")
+    _wait_rows(page, 1)
+    page.tap(".search-help-button")
+
+    box = page.locator(".search-help").bounding_box()
+    assert box is not None
+    assert box["y"] >= 0
+    assert box["y"] + box["height"] <= _SHORT_PHONE["height"]
+
+    page.tap(".search-help-actions >> text=Close")
+    playwright_api.expect(page.locator(".search-help")).to_be_hidden()
+    context.close()
 
 
 def test_labels(page: "playwright_api.Page", mail_dir: Path) -> None:
@@ -352,8 +387,8 @@ def test_reply_hides_quote(page: "playwright_api.Page", mail_dir: Path) -> None:
     text = page.locator(".message-text")
     playwright_api.expect(text).to_have_text("Thanks!")
     page.click(".message-show-all")
+    playwright_api.expect(page.locator(".message-show-all")).to_have_count(0)
     playwright_api.expect(text).to_contain_text("hello")
-    assert page.locator(".message-show-all").count() == 0
 
     page.go_back()
     page.click("text=Mail 2")
@@ -361,7 +396,147 @@ def test_reply_hides_quote(page: "playwright_api.Page", mail_dir: Path) -> None:
     playwright_api.expect(frame.locator("body")).to_contain_text("Merci!")
     assert "bonjour" not in (frame.locator("body").text_content() or "")
     page.click(".message-show-all")
+    playwright_api.expect(page.locator(".message-show-all")).to_have_count(0)
     playwright_api.expect(page.frame_locator(_FRAME).locator("body")).to_contain_text("bonjour")
+
+
+@pytest.mark.parametrize("body", [_BODY_TEXT, _BODY_HTML])
+def test_opens_when_loaded(page: "playwright_api.Page", mail_dir: Path, body: str) -> None:
+    """Body and header stay shut until the email arrives: no flicker.
+
+    Header shows it is loading by its color.
+    """
+    many = ", ".join(f"person{n}@x.com" for n in range(30))  # Wraps when open.
+    _write(
+        mail_dir,
+        make_mail(1, "Thanks!\n\nOn Mon, Ana wrote:\n> hello", Subject="Re: a", To=many),
+        make_mail(2, '<p>Merci!</p><div class="gmail_quote">bonjour</div>', Content_Type="text/html", To=many),
+    )
+    page.goto("/")
+    _wait_rows(page, 2)
+
+    held: list["playwright_api.Route"] = []
+    page.route(f"**/api/messages/*/{body}?*", held.append)
+    page.click(_ROW_TEXT[body])
+    page.wait_for_function("() => document.querySelector('.message-show-all')")
+    page.mouse.move(0, 0)  # Hover has its own color.
+    page.wait_for_timeout(_SETTLE_MS)
+    assert held
+    assert page.locator(".message-show-all").is_hidden()
+    loading = _header_look(page)
+
+    for route in held:
+        route.continue_()
+    playwright_api.expect(page.locator(".message-show-all")).to_be_visible()
+    loaded = _header_look(page)
+    assert loading["height"] < loaded["height"]
+    assert loading["color"] != loaded["color"]
+    assert "To:" not in loading["details"]
+
+
+@pytest.mark.parametrize("body", [_BODY_TEXT, _BODY_HTML])
+def test_show_all_keeps_reply(page: "playwright_api.Page", mail_dir: Path, body: str) -> None:
+    """Reply stays until the complete message arrives: no blank in between."""
+    _write(
+        mail_dir,
+        make_mail(1, "Thanks!\n\nOn Mon, Ana wrote:\n> hello", Subject="Re: a"),
+        _html('<p>Thanks!</p><div class="gmail_quote">hello</div>', 2),
+    )
+    page.goto("/")
+    _wait_rows(page, 2)
+    page.click(_ROW_TEXT[body])
+    playwright_api.expect(page.locator(".message-show-all")).to_be_visible()
+
+    held: list["playwright_api.Route"] = []
+    page.route(f"**/api/messages/*/{body}?view=full", held.append)
+    page.click(".message-show-all")
+    page.wait_for_timeout(_SETTLE_MS)
+    assert held
+    assert _shown_text(page) == ["Thanks!"]
+
+    for route in held:
+        route.continue_()
+    playwright_api.expect(page.locator(".message-show-all")).to_have_count(0)
+    shown = _shown_text(page)
+    assert len(shown) == 1
+    assert "hello" in shown[0]
+
+
+def _shown_text(page: "playwright_api.Page") -> list[str]:
+    """Visible text of each body view, text or email frame."""
+    return page.evaluate(f"""() => [...document.querySelectorAll('.message-text, {_FRAME}')]
+        .filter((el) => el.checkVisibility({{ visibilityProperty: true }}) && el.offsetHeight > 0)
+        .map((el) => (el.contentDocument?.body ?? el).innerText.trim())""")
+
+
+def test_thread_swaps_when_ready(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Old view stays until the new thread's open email arrives: no flicker."""
+    _write(mail_dir, make_mail(1, "aaa", Subject="Alpha"), make_mail(2, "bbb", Subject="Beta"))
+    page.goto("/")
+    _wait_rows(page, 2)
+    page.click("text=Alpha")
+    playwright_api.expect(page.locator(".message-text")).to_have_text("aaa")
+    alpha = page.evaluate("location.hash")
+
+    held: list["playwright_api.Route"] = []
+    page.route("**/api/messages/*/text?*", held.append)
+    page.go_back()
+    page.click("text=Beta")
+    page.wait_for_function("() => [...document.querySelectorAll('.thread-title')].some((el) => el.textContent === 'Beta')")
+    page.wait_for_timeout(_SETTLE_MS)
+    assert held
+    playwright_api.expect(page.locator(_ROW).first).to_be_visible()
+    playwright_api.expect(page.locator(".thread-title")).to_be_hidden()
+
+    # Thread to thread: Alpha stays meanwhile.
+    for route in held:
+        route.continue_()
+    playwright_api.expect(page.locator(".thread-title:visible")).to_have_text("Beta")
+    held.clear()
+    page.evaluate(f"location.hash = '{alpha}'")
+    page.wait_for_function("() => [...document.querySelectorAll('.thread-title')].some((el) => el.textContent === 'Alpha')")
+    page.wait_for_timeout(_SETTLE_MS)
+    assert held
+    playwright_api.expect(page.locator(".thread-title:visible")).to_have_text("Beta")
+
+    for route in held:
+        route.continue_()
+    playwright_api.expect(page.locator(".thread-title:visible")).to_have_text("Alpha")
+    playwright_api.expect(page.locator(".thread-title")).to_have_count(1)
+
+
+def test_label_from_thread(page: "playwright_api.Page", mail_dir: Path) -> None:
+    """Thread stays until the label's rows arrive: the old list never flashes."""
+    _write(mail_dir, make_mail(1, "aaa", Subject="Alpha"), make_mail(2, X_Gmail_Labels="Work"))
+    page.goto("/")
+    _wait_rows(page, 2)
+    page.click("text=Alpha")
+    playwright_api.expect(page.locator(".message-text")).to_have_text("aaa")
+
+    held: list["playwright_api.Route"] = []
+    page.route("**/api/threads?*label=Work*", held.append)
+    page.click(".labels >> text=Work")
+    page.wait_for_timeout(_SETTLE_MS)
+    assert held
+    playwright_api.expect(page.locator(".thread-title")).to_be_visible()
+    playwright_api.expect(page.locator(_ROW).first).to_be_hidden()
+
+    for route in held:
+        route.continue_()
+    _wait_rows(page, 1)
+    playwright_api.expect(page.locator(_ROW)).to_be_visible()
+    playwright_api.expect(page.locator(".thread-title")).to_have_count(0)
+
+
+def _header_look(page: "playwright_api.Page") -> dict[str, Any]:
+    return page.evaluate("""() => {
+        const header = document.querySelector('.message-header');
+        return {
+            height: header.offsetHeight,
+            color: getComputedStyle(header).backgroundColor,
+            details: header.textContent,
+        };
+    }""")
 
 
 def test_conversation_in_center(page: "playwright_api.Page", mail_dir: Path) -> None:

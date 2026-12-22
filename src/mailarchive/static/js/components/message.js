@@ -12,12 +12,19 @@ const IMAGE_TYPE = "image/";
 // KeyboardEvent.key values that press a button.
 const PRESS_KEYS = ["Enter", " "];
 
+// Body shut, header as closed, until the content arrives: no half-built email.
+const LOADING_CLASS = "message-loading";
+
+// Complete message, laid out but hidden while it loads under the reply.
+const PENDING_CLASS = "message-pending";
+
 export const MessageState = Object.freeze({
   OPEN: "open",
   COLLAPSED: "collapsed",
 });
 
-export function messageCard(message, state, signal) {
+// onReady: called when the body is first shown.
+export function messageCard(message, state, signal, onReady = () => {}) {
   const details = h("span", { className: "message-details" });
   // Not a <button>: its text could not be selected.
   const header = h("div", {
@@ -31,7 +38,7 @@ export function messageCard(message, state, signal) {
     h("time", { className: "message-date" }, fullDate(message.date)),
     details,
   );
-  const body = h("div", { hidden: true });
+  const body = h("div", { className: "message-body", hidden: true });
   const el = h("article", { className: "message" }, header, body);
 
   function toggle() {
@@ -53,25 +60,44 @@ export function messageCard(message, state, signal) {
   }
 
   function setOpen(isOpen) {
-    header.setAttribute("aria-expanded", String(isOpen));
-    details.textContent = isOpen ? recipientLine(message) : message.preview;
     body.hidden = !isOpen;
 
     // Built once, when first visible: an iframe in a hidden box has no height.
     if (isOpen && !body.hasChildNodes()) {
       fill();
     }
+
+    // Header keeps its size while loading. e.g. a long To line wraps.
+    if (isOpen && el.classList.contains(LOADING_CLASS)) {
+      return;
+    }
+
+    showHeader(isOpen);
+  }
+
+  function showHeader(isOpen) {
+    header.setAttribute("aria-expanded", String(isOpen));
+    details.textContent = isOpen ? recipientLine(message) : message.preview;
+  }
+
+  // Closed meanwhile: header stays closed.
+  function reveal() {
+    el.classList.remove(LOADING_CLASS);
+    onReady();
+    if (!body.hidden) {
+      showHeader(true);
+    }
   }
 
   function fill() {
-    const content = h("div", {}, bodyContent(message.has_quote ? BodyView.REPLY : BodyView.FULL));
+    el.classList.add(LOADING_CLASS);
+    const content = h("div", {}, bodyContent(message.has_quote ? BodyView.REPLY : BodyView.FULL, reveal));
     body.append(content);
 
     // Reply first; the quoted original on demand.
     if (message.has_quote) {
       const showAll = h("button", { type: "button", className: "message-show-all", onClick: () => {
-        content.replaceChildren(bodyContent(BodyView.FULL));
-        showAll.remove();
+        showFull(content, showAll);
       } }, "Show complete message");
       body.append(showAll);
     }
@@ -82,26 +108,42 @@ export function messageCard(message, state, signal) {
     }
   }
 
-  function bodyContent(view) {
+  // Reply stays until the complete message is ready, then both swap at once.
+  // Not moved: a moved iframe reloads.
+  function showFull(content, showAll) {
+    showAll.disabled = true;
+    const reply = content.firstChild;
+    const full = h("div", { className: PENDING_CLASS });
+    full.append(bodyContent(BodyView.FULL, () => {
+      reply.remove();
+      full.classList.remove(PENDING_CLASS);
+      showAll.remove();
+    }));
+    content.append(full);
+  }
+
+  // onReady: called once the content is shown, text or error.
+  function bodyContent(view, onReady) {
     if (message.content_type === ContentType.HTML) {
-      return mailFrame(message.key, view, signal);
+      return mailFrame(message.key, view, signal, onReady);
     }
 
     const el = h("div", { className: "message-text" });
-    loadText(el, view);
+    loadText(el, view, onReady);
     return el;
   }
 
   // Not in the thread: a long thread would repeat its history in every email.
-  async function loadText(el, view) {
+  async function loadText(el, view, onReady) {
     try {
       el.replaceChildren(...linkify(await getText(message.key, view, signal)));
     } catch (error) {
       if (signal.aborted) {
         return;
       }
-      el.replaceChildren(errorBox(error.message, () => loadText(el, view)));
+      el.replaceChildren(errorBox(error.message, () => loadText(el, view, onReady)));
     }
+    onReady();
   }
 
   setOpen(state === MessageState.OPEN);

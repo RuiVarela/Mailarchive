@@ -30,6 +30,9 @@ const PRELOAD_MARGIN = "600px";
 
 const LabelsState = Object.freeze({ OPEN: "open", CLOSED: "closed" });
 
+// Next conversation, built under the current view until ready.
+const PENDING_CLASS = "reader-pending";
+
 export async function renderThreads(app, firstRoute, { signal, reload, backTo }) {
   // The list's route; a conversation opened first keeps the list it came from.
   const isThread = firstRoute.path === RoutePath.THREAD;
@@ -47,8 +50,8 @@ export async function renderThreads(app, firstRoute, { signal, reload, backTo })
   const sidebar = labelList(labels);
   const rows = h("div", {});
   const end = h("div", { className: "list-end" });
-  const listPane = h("div", {}, rows, end);
-  const reader = h("div", { hidden: true });
+  const listPane = h("div", { hidden: isThread }, rows, end);
+  let reader = h("div", { hidden: true });
   const section = h("main", { className: "section" }, listPane, reader);
   const layout = h("div", { className: "mail-layout" }, sidebar.el, section);
 
@@ -111,7 +114,6 @@ export async function renderThreads(app, firstRoute, { signal, reload, backTo })
       return;
     }
 
-    closeThread();
     route = next;
     label = labelOf(route);
 
@@ -119,10 +121,18 @@ export async function renderThreads(app, firstRoute, { signal, reload, backTo })
     showRoute(known.query);
 
     if (!known.threads) {
+      // An open thread stays until the new rows arrive: the old ones would flash.
+      const shown = reading;
       await runSearch(known.query);
+
+      // Another thread or list asked for meanwhile: that one decides.
+      if (reading === shown && route === next) {
+        closeThread();
+      }
       return;
     }
 
+    closeThread();
     startRequests();
     list = known;
     clear(rows);
@@ -146,27 +156,38 @@ export async function renderThreads(app, firstRoute, { signal, reload, backTo })
   }
 
   // Replaces the rows; the list stays loaded for "back".
+  // Rows or the previous thread stay until the new one is ready: no flicker.
   async function openThread(thread) {
     reading.abort();
     reading = new AbortController();
     const current = reading.signal;
 
-    listPane.hidden = true;
-    reader.hidden = false;
-    clear(reader);
-    section.scrollTop = 0;
+    const next = h("div", { className: PENDING_CLASS });
+    section.append(next);
 
     try {
-      await renderThread(reader, thread.id, { signal: current, backTo: route });
+      await renderThread(next, thread.id, { signal: current, backTo: route });
     } catch (error) {
-      if (current.aborted) return;
-
-      if (error.status === HTTP_CONFLICT) {
+      if (!current.aborted && error.status === HTTP_CONFLICT) {
         reload();
         return;
       }
-      reader.replaceChildren(errorBox(error.message, () => openThread(thread)));
+      if (!current.aborted) {
+        next.replaceChildren(errorBox(error.message, () => openThread(thread)));
+      }
     }
+
+    if (current.aborted) {
+      next.remove();
+      return;
+    }
+
+    // Swapped, not moved: a moved iframe reloads.
+    reader.remove();
+    reader = next;
+    reader.classList.remove(PENDING_CLASS);
+    listPane.hidden = true;
+    section.scrollTop = 0;
   }
 
   function closeThread() {
@@ -183,10 +204,10 @@ export async function renderThreads(app, firstRoute, { signal, reload, backTo })
 
   function scheduleSearch(query) {
     clearTimeout(timer);
-    timer = setTimeout(() => runSearch(query), SEARCH_DELAY_MS);
+    timer = setTimeout(() => searchTyped(query), SEARCH_DELAY_MS);
   }
 
-  async function runSearch(query) {
+  function searchTyped(query) {
     // Reading: search in the list it came from, e.g. Gmail.
     if (!reader.hidden) {
       saveList(route, { query, threads: null, cursor: null });
@@ -194,6 +215,10 @@ export async function renderThreads(app, firstRoute, { signal, reload, backTo })
       return;
     }
 
+    runSearch(query);
+  }
+
+  async function runSearch(query) {
     const current = startRequests();
 
     // The old rows stay meanwhile: do not load more of them.

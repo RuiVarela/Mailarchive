@@ -142,3 +142,10 @@
     grid-column: 1 / -1;
   }
 }
+
+/* Laid out, so its emails can be measured, but not shown. */
+.reader-pending {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}

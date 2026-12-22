@@ -63,6 +63,19 @@
   overflow-wrap: anywhere;
 }
 
+/* Laid out, so the email frame can be measured, but not shown. */
+.message-loading .message-body,
+.message-pending {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+/* After :hover: loading shows also under the pointer. */
+.message-loading .message-header {
+  background: color-mix(in srgb, var(--color-accent) 15%, var(--color-bg-secondary));
+}
+
 .message-text {
   padding: var(--space-4);
   white-space: pre-wrap;

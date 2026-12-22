@@ -14,8 +14,11 @@ const MEASURE_MS = 200;
 
 const SCROLLBAR_PX = 16;
 
-// view: BodyView.
-export function mailFrame(messageKey, view, signal) {
+// Frame's document before the email replaces it.
+const BLANK_URL = "about:blank";
+
+// view: BodyView. onReady: called once, when the email is measured.
+export function mailFrame(messageKey, view, signal, onReady) {
   const frame = h("iframe", {
     className: "message-frame",
     sandbox: SANDBOX,
@@ -24,14 +27,14 @@ export function mailFrame(messageKey, view, signal) {
   });
   const el = h("div", {}, frame);
 
-  const timer = setInterval(() => fit(frame), MEASURE_MS);
+  const timer = setInterval(measure, MEASURE_MS);
   frame.addEventListener("load", () => {
     clearInterval(timer);
-    fit(frame);
+    measure();
   });
 
   // Width changes reflow the email.
-  const observer = new ResizeObserver(() => fit(frame));
+  const observer = new ResizeObserver(measure);
   observer.observe(el);
 
   signal.addEventListener("abort", () => {
@@ -39,7 +42,24 @@ export function mailFrame(messageKey, view, signal) {
     observer.disconnect();
   }, { once: true });
 
+  // Ready at the first height of the email itself, not of the blank page.
+  let isReady = false;
+  function measure() {
+    fit(frame);
+    if (isReady || !isParsed(frame)) {
+      return;
+    }
+
+    isReady = true;
+    onReady();
+  }
+
   return el;
+}
+
+function isParsed(frame) {
+  const doc = frame.contentDocument;
+  return Boolean(doc) && doc.URL !== BLANK_URL && doc.readyState !== "loading";
 }
 
 function fit(frame) {
